@@ -17,3 +17,5 @@ configured, and optional [Countergreen](https://github.com/rad-ox/countergreen)
 review helps spot missing assertions or weak tests on green PRs before merge.
 
 For private vulnerability reporting, follow [SECURITY.md](SECURITY.md).
+
+For V compiler and `vlib` bugs, follow the [upstream V guide](docs/upstream-v.md).
