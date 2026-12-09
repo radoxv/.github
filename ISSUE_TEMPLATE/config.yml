@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security reports
+    url: https://github.com/radoxv/.github/blob/main/SECURITY.md
+    about: Use the private channels described here for suspected vulnerabilities.

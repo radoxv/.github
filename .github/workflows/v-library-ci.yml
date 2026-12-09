@@ -1,0 +1,227 @@
+name: V library CI
+
+'on':
+  workflow_call:
+    inputs:
+      vlint_version:
+        type: string
+        default: '0.2.1'
+      vlint_sha256:
+        type: string
+        default: '60839bb64980a591a4cccb55dc84ce1a0a1b90ac506e34e27cfa86a92239617b'
+      run_ext_probe:
+        type: boolean
+        default: true
+      run_lsan:
+        type: boolean
+        default: true
+      run_tsan:
+        type: boolean
+        default: false
+      run_vlint:
+        type: boolean
+        default: true
+      run_bridge_provenance:
+        type: boolean
+        default: true
+      run_windows:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  V_C_ERROR_BUG_REPORT_DISABLED: "1"
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+      base_sha: ${{ steps.classify.outputs.base_sha }}
+      skip_changelog: ${{ steps.classify.outputs.skip_changelog }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changes
+        id: classify
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HAS_SKIP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            printf 'code=true\nbase_sha=\nskip_changelog=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Include both sides of renames and preserve unusual filenames.
+          code=$(git diff --name-only --no-renames -z "$BASE_SHA" HEAD -- | (
+            seen=false
+            only_docs=true
+            docs_pattern='(^|/)[^/]+\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/FUNDING\.yml$|^LICENSE$'
+            while IFS= read -r -d '' path; do
+              seen=true
+              if ! [[ "$path" =~ $docs_pattern ]]; then
+                only_docs=false
+              fi
+            done
+            if [[ "$seen" == true && "$only_docs" == true ]]; then
+              echo false
+            else
+              echo true
+            fi
+          ))
+          printf 'code=%s\nbase_sha=%s\nskip_changelog=%s\n' \
+            "$code" "$BASE_SHA" "$HAS_SKIP_LABEL" >> "$GITHUB_OUTPUT"
+
+  docs-check:
+    needs: [changes]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Check documentation and PR changelog
+        shell: bash
+        env:
+          BASE_SHA: ${{ needs.changes.outputs.base_sha }}
+          SKIP_CHANGELOG: ${{ needs.changes.outputs.skip_changelog }}
+        run: |
+          if [[ -f tools/check_docs.py ]]; then
+            args=()
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              args+=(--check-changelog --base-ref "$BASE_SHA")
+              if [[ "$SKIP_CHANGELOG" == true ]]; then
+                args+=(--skip-changelog)
+              fi
+            fi
+            python3 tools/check_docs.py "${args[@]}"
+          fi
+
+  native:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ inputs.run_windows && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: vlang/setup-v@663cc08827d1fc0532ee755b4dedbb183c11d06a
+        with:
+          version-file: .v-version
+      - name: Verify reported V version
+        shell: bash
+        run: |
+          expected=$(cat .v-version)
+          v version | grep -F "V ${expected}"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Check imports when provided
+        if: hashFiles('tools/check_imports.py') != ''
+        run: python tools/check_imports.py
+      - run: python tools/test.py --format --vet
+
+  linux-quality:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: vlang/setup-v@663cc08827d1fc0532ee755b4dedbb183c11d06a
+        with:
+          version-file: .v-version
+      - name: Verify reported V version
+        shell: bash
+        run: |
+          expected=$(cat .v-version)
+          v version | grep -F "V ${expected}"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: External VMODULES import probe
+        if: inputs.run_ext_probe
+        run: make ext-probe
+      - name: Leak checks under -gc none
+        if: inputs.run_lsan
+        run: make lsan
+      - name: ThreadSanitizer checks
+        if: inputs.run_tsan
+        run: make tsan
+      - name: Static policy check with verified vlint
+        if: inputs.run_vlint
+        shell: bash
+        env:
+          VLINT_VER: ${{ inputs.vlint_version }}
+          VLINT_SHA: ${{ inputs.vlint_sha256 }}
+        run: |
+          [[ "$VLINT_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$VLINT_VER" =~ ^[0-9][0-9A-Za-z.+-]*$ ]]
+          tmp="$PWD/.vlint-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -- "$tmp"
+          trap 'rm -rf -- "$tmp"' EXIT
+          curl -fsSL -o "$tmp/vlint.tar.gz" \
+            "https://github.com/rad-ox/vlint/releases/download/v${VLINT_VER}/vlint-${VLINT_VER}-linux-x64.tar.gz"
+          echo "${VLINT_SHA}  $tmp/vlint.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/vlint.tar.gz" -C "$tmp"
+          VLINT="$tmp/vlint-${VLINT_VER}-linux-x64/bin/vlint" make lint
+      - name: Verify vendored DRIFT bridge provenance
+        if: inputs.run_bridge_provenance
+        run: make bridge-provenance
+      - name: Check README Quick Start snippets
+        shell: bash
+        run: |
+          if [ -f tools/check_docs.py ]; then
+            python3 tools/check_docs.py --check-snippets
+          fi
+
+  ci-gate:
+    name: ci-gate
+    needs: [changes, docs-check, native, linux-quality]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require CI results for this change
+        shell: bash
+        env:
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          RES_CHANGES: ${{ needs.changes.result }}
+          RES_DOCS: ${{ needs.docs-check.result }}
+          RES_NATIVE: ${{ needs.native.result }}
+          RES_QUALITY: ${{ needs.linux-quality.result }}
+        run: |
+          printf 'code=%s changes=%s docs=%s native=%s linux-quality=%s\n' \
+            "$CODE_CHANGED" "$RES_CHANGES" "$RES_DOCS" "$RES_NATIVE" "$RES_QUALITY"
+          [[ "$RES_CHANGES" == success && "$RES_DOCS" == success ]]
+          case "$CODE_CHANGED" in
+            true)
+              [[ "$RES_NATIVE" == success && "$RES_QUALITY" == success ]]
+              ;;
+            false)
+              [[ "$RES_NATIVE" == success || "$RES_NATIVE" == skipped ]]
+              [[ "$RES_QUALITY" == success || "$RES_QUALITY" == skipped ]]
+              ;;
+            *)
+              exit 1
+              ;;
+          esac
