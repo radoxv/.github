@@ -27,6 +27,11 @@ name: V library CI
       run_windows:
         type: boolean
         default: true
+      v_deps:
+        description: "Comma-separated pinned V dependencies in format owner/repo@ref:modname (e.g. radoxv/base@v0.2.0:base)"
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -133,6 +138,59 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
+      - name: Install pinned V dependencies into ~/.vmodules
+        if: inputs.v_deps != ''
+        env:
+          V_DEPS: ${{ inputs.v_deps }}
+        shell: bash
+        run: &install_v_deps |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+
+          spec = re.compile(
+              r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_./+-]+):([A-Za-z_][A-Za-z0-9_]*)"
+          )
+          deps = []
+          module_names = set()
+          for index, item in enumerate(os.environ["V_DEPS"].split(","), start=1):
+              match = spec.fullmatch(item)
+              if match is None:
+                  raise SystemExit(f"Invalid V dependency at position {index}; expected owner/repo@ref:modname")
+              repo, ref, module = match.groups()
+              if module.lower() in module_names:
+                  raise SystemExit(f"Duplicate V module name: {module}")
+              module_names.add(module.lower())
+              deps.append((repo, ref, module))
+
+          def remove_target(target):
+              if target.is_symlink() or target.is_file():
+                  target.unlink()
+              elif target.exists():
+                  shutil.rmtree(target)
+
+          modules = Path.home() / ".vmodules"
+          modules.mkdir(parents=True, exist_ok=True)
+          for repo, ref, module in deps:
+              target = modules / module
+              url = f"https://github.com/{repo}.git"
+              remove_target(target)
+              is_sha = re.fullmatch(r"[0-9a-fA-F]{40}", ref) is not None
+              clone = subprocess.run(
+                  ["git", "clone", "--depth", "1", "--branch", ref, "--", url, str(target)],
+                  check=not is_sha,
+              )
+              if clone.returncode:
+                  remove_target(target)
+                  subprocess.run(["git", "init", str(target)], check=True)
+                  git = ["git", "-C", str(target)]
+                  subprocess.run([*git, "remote", "add", "origin", url], check=True)
+                  subprocess.run([*git, "fetch", "--depth", "1", "origin", ref], check=True)
+                  subprocess.run([*git, "checkout", "--detach", "FETCH_HEAD"], check=True)
+          PY
       - name: Check imports when provided
         if: hashFiles('tools/check_imports.py') != ''
         run: python tools/check_imports.py
@@ -158,6 +216,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
+      - name: Install pinned V dependencies into ~/.vmodules
+        if: inputs.v_deps != ''
+        env:
+          V_DEPS: ${{ inputs.v_deps }}
+        shell: bash
+        run: *install_v_deps
       - name: External VMODULES import probe
         if: inputs.run_ext_probe
         run: make ext-probe

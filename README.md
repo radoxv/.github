@@ -31,3 +31,19 @@ The caller supplies `.v-version`, `tools/test.py`, and the Makefile targets
 for enabled Linux checks. Documentation and import scripts are optional.
 Documentation-only PRs skip native and Linux quality jobs; `ci-gate`
 reports the combined result. ThreadSanitizer is opt-in (`run_tsan: true`).
+
+If the library imports other V modules, pass `v_deps` under the caller job's
+`with:`:
+
+```yaml
+    with:
+      v_deps: 'radoxv/base@v0.2.0:base'
+```
+
+Use a ref that exists in the dependency repository. List multiple dependencies
+separated by commas without spaces. Each entry uses `owner/repo@ref:modname`,
+where `ref` can be a tag, branch, or full commit SHA and `modname` is the
+directory V imports. CI installs them into
+`~/.vmodules` on Ubuntu and Windows without changing `VMODULES`. If your
+Makefile overrides the module search path, make sure it still searches
+`~/.vmodules`. Omit `v_deps` to skip installation.
