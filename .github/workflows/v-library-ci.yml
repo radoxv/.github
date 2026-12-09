@@ -225,3 +225,21 @@ jobs:
               exit 1
               ;;
           esac
+      - name: Summarize green pull request
+        if: success() && github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+        run: |
+          case "$CODE_CHANGED" in
+            true)
+              cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ### Next step before merge (optional)
+          CI is green. Before merging code changes, consider a test-adequacy review with [Countergreen](https://github.com/rad-ox/countergreen) to catch missing assertions or weak tests that still pass the suite.
+          EOF
+              ;;
+            false)
+              printf '%s\n' 'Docs-only PR: fast docs-check passed; native/sanitizer jobs skipped.' >> "$GITHUB_STEP_SUMMARY"
+              ;;
+          esac
