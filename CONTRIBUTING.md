@@ -11,4 +11,9 @@
 - Contributions to these libraries are submitted under the MIT license; see
   the target repository's `LICENSE`.
 
+The three review layers serve different purposes: CI runs automated checks (run
+`make check` locally), DRIFT verifies declared behavioural contracts where
+configured, and optional [Countergreen](https://github.com/rad-ox/countergreen)
+review helps spot missing assertions or weak tests on green PRs before merge.
+
 For private vulnerability reporting, follow [SECURITY.md](SECURITY.md).
