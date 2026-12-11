@@ -12,6 +12,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/collections`](https://github.com/radoxv/collections) — explicit-lifetime bounded vectors, deques, flat maps, generational slot stores, bounded/concurrent queues, bitsets, hash tables, trees, caches, UTF-8 text, sketches, persistent tries, spatial indexes, and static search layouts.
 - [`radoxv/codec`](https://github.com/radoxv/codec) — authoritative schemas, bounded binary framing, strict JSON, Protobuf/CBOR schema codecs, pinned Unicode text, bounded streaming compression, and C ABI interop.
 - [`radoxv/tasks`](https://github.com/radoxv/tasks) — structured tasks, worker pools, work-stealing, byte I/O, reactor, supervised actors, timers/schedules, and resilience primitives.
+- [`radoxv/storage`](https://github.com/radoxv/storage) — page storage, write-ahead journal, B-tree indexes, MVCC snapshots, and append-only segmented logs with checksummed crash recovery.
 
 ## Verification & Tooling
 
