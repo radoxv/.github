@@ -16,6 +16,8 @@ both default-GC and `-gc none` builds.
 - [`radoxv/check`](https://github.com/radoxv/check) — deterministic property testing, shrinking, bounded fuzzing, fault injection, controlled concurrency testing, and ULP/floating-point numeric checks.
 - [`radoxv/flow`](https://github.com/radoxv/flow) — bounded backpressure channels, fused batch pipelines, monotonic checkpoints, tumbling/sliding/session windows, and offline-spooled sensor telemetry.
 - [`radoxv/observe`](https://github.com/radoxv/observe) — W3C Trace Context propagation, policy-driven secret redaction, structured logging, bounded-cardinality meters, deterministic tracing, and JSONL/Prometheus sinks.
+- [`radoxv/bench`](https://github.com/radoxv/bench) — explicit-policy micro/macro benchmarking with DCE barriers, hardware/allocation counters, Student-t/bootstrap/Welch/Mann-Whitney statistical analysis, and CRC32C-verified baselines.
+- [`radoxv/state`](https://github.com/radoxv/state) — explicit-policy deterministic finite state machines, guarded transitions, and durable journal-backed step workflows with crash recovery and idempotent replay.
 
 ## Verification & Tooling
 
