@@ -14,6 +14,8 @@ both default-GC and `-gc none` builds.
 - [`radoxv/tasks`](https://github.com/radoxv/tasks) — structured tasks, worker pools, work-stealing, byte I/O, reactor, supervised actors, timers/schedules, and resilience primitives.
 - [`radoxv/storage`](https://github.com/radoxv/storage) — page storage, write-ahead journal, B-tree indexes, MVCC snapshots, and append-only segmented logs with checksummed crash recovery.
 - [`radoxv/check`](https://github.com/radoxv/check) — deterministic property testing, shrinking, bounded fuzzing, fault injection, controlled concurrency testing, and ULP/floating-point numeric checks.
+- [`radoxv/flow`](https://github.com/radoxv/flow) — bounded backpressure channels, fused batch pipelines, monotonic checkpoints, tumbling/sliding/session windows, and offline-spooled sensor telemetry.
+- [`radoxv/observe`](https://github.com/radoxv/observe) — W3C Trace Context propagation, policy-driven secret redaction, structured logging, bounded-cardinality meters, deterministic tracing, and JSONL/Prometheus sinks.
 
 ## Verification & Tooling
 
