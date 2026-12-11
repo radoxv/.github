@@ -1,0 +1,73 @@
+# `radoxv` Wave Playbook & Seamless Sync
+
+Operational playbook for building and evolving the `radoxv/*` V ecosystem in
+Herdr with [`plumbline`](https://github.com/rad-ox) skills and zero-friction
+propagation of upgrades across repositories.
+
+## 1. Herdr Workspace Topology
+
+Keep two workspaces cleanly separated:
+
+- **`radoxv` (`wQ`)** — active library production:
+  - **`CONTROL` (permanent tab, `cwd = ~/work/repos/radoxv`)** — single wave
+    director with `--add-dir` on `industrial_plan`, `plumbline`, `vlint`, and
+    `.github`. Owns DAG selection, scaffolding, wave launches, cross-repo
+    audits/sync, and wave retrospectives.
+  - **`<REPO_A>` & `<REPO_B>` (ephemeral tabs, 2 per wave)** — live from
+    Phase 1 through `v0.1.0` release. Close once the release and wave
+    retrospective are complete; git history and session store preserve everything.
+- **`PLUMBLINE` (`wP`)** — upstream tooling workshop (`vlint`, `drift`,
+  `countergreen`, `assertide`, `keelpin`, `riskweir`). All upstream tool
+  improvements discovered during retrospectives land here.
+
+## 2. Plumbline Skill Matrix (One Job per Phase)
+
+| Stage | Skill / Tool | Responsibility |
+| --- | --- | --- |
+| Phase 1–3 · Design & Contracts | `drift` + `drift-review` | Author `.drift/contracts/*.toml`, check coverage via `drift sweep`, and hold the single human stop for owner `drift approve`. |
+| Phase 4 · Green Pre-Push | `vlint` + `drift` gate + **`countergreen`** | Once `make check` is green locally (LSan/TSan/`vlint`/DRIFT), run `countergreen` before the first push to catch weak assertions and aim for green-on-first-push CI. |
+| Phase 5 · Release / Handoff | **`assertide`** | Verify that completion and release claims match fresh HEAD evidence (CI, DRIFT, Countergreen, `SHA256SUMS`) with no silent scope or authority escalation. |
+| Cross-Wave Maintenance | `keelpin` · `riskweir` | `keelpin` for versioned dependency bumps / workaround retirement; `riskweir` for Phase 06 (`radoxv/ai`) evaluation/promotion gates. |
+
+## 3. Seamless Cross-Repo Sync (`industrial_plan/radoxv-ops.py`)
+
+Never let GitHub settings, `vlint.toml`, `v_deps`, or org docs silently drift
+across repositories. Run from `CONTROL`:
+
+```sh
+# 1. Inspect every repo for settings, rulesets, vlint rules, v_deps, AGENTS.md, and org profile drift
+python3 industrial_plan/radoxv-ops.py audit
+
+# 2. Sync v-repo-template/vlint.toml directly from the installed vlint binary
+python3 industrial_plan/radoxv-ops.py sync-vlint-template
+
+# 3. Re-align GitHub repo settings (topics, discussions, allow_update_branch, secret scanning, skip-changelog)
+python3 industrial_plan/radoxv-ops.py harden-all --apply
+
+# 4. Refresh v_deps and missing vlint rules in an existing repo (ready for a single chore PR)
+python3 industrial_plan/radoxv-ops.py sync-repo <repo> --apply
+
+# 5. Scaffold a new repo and render its kickoff from live GitHub tags
+python3 industrial_plan/radoxv-ops.py scaffold <repo>
+python3 industrial_plan/radoxv-ops.py render-kickoff <repo>
+```
+
+## 4. End-of-Wave Retrospective (Run in `CONTROL` Before the Next Wave)
+
+After both repos in a wave ship `v0.1.0`, complete this 4-step loop in order:
+
+1. **Upstream V (`vlang/v`):** review compiler/`vlib`/Windows hazards surfaced
+   in the wave and follow [`docs/upstream-v.md`](upstream-v.md) (duplicate
+   search, minimal LSan/C repro, issue or surgical PR as `rad-ox`).
+2. **Upstream `vlint` & `plumbline`:** file or implement high-signal static
+   rules in `rad-ox/vlint` and workflow fixes in `drift`/`countergreen`/`assertide`
+   from workspace `PLUMBLINE`.
+3. **Template, Kickoff & Org Sync:** run `sync-vlint-template`, update
+   `docs/kickoff-template.md` in place with any new pitfall, update
+   `radoxv/.github/profile/README.md`, and run `radoxv-ops.py audit` (plus
+   `harden-all --apply` / `sync-repo` PRs where needed).
+4. **Natural Downstream Evolutions:** check whether the new wave exposed a
+   genuine gap or duplicated helper in a lower layer (`base`, `memory`,
+   `kernels`, `collections`, `codec`, `tasks`, `storage`). If yes, land a
+   focused `v0.X.1` improvement before downstream repos copy the workaround;
+   otherwise launch the next wave.

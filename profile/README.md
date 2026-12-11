@@ -13,6 +13,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/codec`](https://github.com/radoxv/codec) — authoritative schemas, bounded binary framing, strict JSON, Protobuf/CBOR schema codecs, pinned Unicode text, bounded streaming compression, and C ABI interop.
 - [`radoxv/tasks`](https://github.com/radoxv/tasks) — structured tasks, worker pools, work-stealing, byte I/O, reactor, supervised actors, timers/schedules, and resilience primitives.
 - [`radoxv/storage`](https://github.com/radoxv/storage) — page storage, write-ahead journal, B-tree indexes, MVCC snapshots, and append-only segmented logs with checksummed crash recovery.
+- [`radoxv/check`](https://github.com/radoxv/check) — deterministic property testing, shrinking, bounded fuzzing, fault injection, controlled concurrency testing, and ULP/floating-point numeric checks.
 
 ## Verification & Tooling
 
