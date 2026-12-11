@@ -103,7 +103,7 @@ and sanitizer details.
 - Get maintainer authorization before posting externally, including issues, comments,
   and PRs. Use private reporting for suspected vulnerabilities.
 - Check `gh auth status`: use the `rad-ox` account, never `DelfinoSimpatico`.
-  Set the commit identity to `Lukasz Radkiewicz <rad-ox@users.noreply.github.com>`
+  Set the commit identity to `Lukasz Radkiewicz <275622300+rad-ox@users.noreply.github.com>`
   for the upstream fork; do not add `Co-authored-by: Copilot` trailers.
 - Set `V_C_ERROR_BUG_REPORT_DISABLED=1` before invoking V so failing C builds do
   not upload repro snippets.

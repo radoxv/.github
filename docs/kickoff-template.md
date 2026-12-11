@@ -9,7 +9,7 @@ dependency tags (`v_deps`), surfaces, and `vlint` baseline are resolved live.
 ```markdown
 Obiettivo: creare il repository `{{REPO}}` in `/home/luradkiewi/work/repos/radoxv/{{REPO}}` (`radoxv/{{REPO}}`, {{PHASE}} del DAG dell'ecosistema V6: **dipendenze runtime consentite esclusivamente {{ALLOWED_DEPS}}**, 0 cicli).
 
-Il repo è già stato inizializzato dal `v-repo-template` aggiornato (profilo `{{PROFILE}}`, `vlint.toml` `version = 2` con policy `vlint {{VLINT_VERSION}}`, shared CI defaults, `radoxv`, MIT, Sponsor `rad-ox`, git `main` configurato con `Lukasz Radkiewicz <rad-ox@users.noreply.github.com>`). Sostituisci lo starter `{{REPO}}/counter.v` e rimuovi ogni residuo di template non necessario (`docs/benchmark.md`, `docs/cases.md`, `docs/oss-publishing.md`, `docs/profile-id.txt`, `docs/profile.md`, `docs/ring-pilot.md`, `tools/drift/counter.*`).
+Il repo è già stato inizializzato dal `v-repo-template` aggiornato (profilo `{{PROFILE}}`, `vlint.toml` `version = 2` con policy `vlint {{VLINT_VERSION}}`, shared CI defaults, `radoxv`, MIT, Sponsor `rad-ox`, git `main` configurato con `Lukasz Radkiewicz <275622300+rad-ox@users.noreply.github.com>`). Sostituisci lo starter `{{REPO}}/counter.v` e rimuovi ogni residuo di template non necessario (`docs/benchmark.md`, `docs/cases.md`, `docs/oss-publishing.md`, `docs/profile-id.txt`, `docs/profile.md`, `docs/ring-pilot.md`, `tools/drift/counter.*`).
 
 ### Fonti canoniche da leggere subito (già accessibili via `--add-dir`)
 1. `/home/luradkiewi/work/repos/radoxv/industrial_plan/V_API_Standard_v6.md` (Design Standard 0.2: grammatica API, nomi, errori, ownership, leggi)
@@ -50,6 +50,6 @@ Il repo è già stato inizializzato dal `v-repo-template` aggiornato (profilo `{
 ### Vincoli operativi
 - In chat italiana usa sempre "slice" (mai "fetta/fette").
 - Separa rigorosamente mechanism da policy (zero default nascosti; enum `.unset` e zero-value fail-closed; error atomicity).
-- Git: committa sempre come `Lukasz Radkiewicz <rad-ox@users.noreply.github.com>`, **mai** `DelfinoSimpatico` e **mai** trailer `Co-authored-by: Copilot`. Non eseguire mai `drift approve` al posto dell'owner.
+- Git: committa sempre come `Lukasz Radkiewicz <275622300+rad-ox@users.noreply.github.com>`, **mai** `DelfinoSimpatico` e **mai** trailer `Co-authored-by: Copilot`. Non eseguire mai `drift approve` al posto dell'owner.
 - Procedi spedito attraverso Fase 1 → Fase 2 → Fase 3 (inclusa review `Rev`+`Adv`) fermandoti solo ai veri confini di approvazione utente (approvazione contratti DRIFT o trade-off bloccanti di API pubblica prima della Fase 4). Inizia subito dalla lettura delle fonti e dei repo di riferimento, poi Fase 1 (Struttura).
 ```
