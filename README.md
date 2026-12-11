@@ -32,6 +32,16 @@ for enabled Linux checks. Documentation and import scripts are optional.
 Documentation-only PRs skip native and Linux quality jobs; `ci-gate`
 reports the combined result. ThreadSanitizer is opt-in (`run_tsan: true`).
 
+The static policy check reads the top-level `version` in the caller's
+`vlint.toml`. By default (`vlint_version: 'latest'`, or an empty value), CI
+uses the newest compatible stable `rad-ox/vlint` release that publishes both
+the Linux x64 archive and `SHA256SUMS`: schema 1 uses the 0.2.x or earlier
+0.x line, and schema 2 uses 0.3.0 or later. CI verifies the archive against the
+release's `SHA256SUMS`. To pin a release, set `vlint_version` without the `v`
+prefix. If you also set `vlint_sha256`, the archive must match that digest
+as well. An explicit digest is required for pinned releases that do not
+publish `SHA256SUMS`.
+
 If the library imports other V modules, pass `v_deps` under the caller job's
 `with:`:
 
