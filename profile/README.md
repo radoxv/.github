@@ -18,6 +18,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/observe`](https://github.com/radoxv/observe) — W3C Trace Context propagation, policy-driven secret redaction, structured logging, bounded-cardinality meters, deterministic tracing, and JSONL/Prometheus sinks.
 - [`radoxv/bench`](https://github.com/radoxv/bench) — explicit-policy micro/macro benchmarking with DCE barriers, hardware/allocation counters, Student-t/bootstrap/Welch/Mann-Whitney statistical analysis, and CRC32C-verified baselines.
 - [`radoxv/state`](https://github.com/radoxv/state) — explicit-policy deterministic finite state machines, guarded transitions, and durable journal-backed step workflows with crash recovery and idempotent replay.
+- [`radoxv/tensor`](https://github.com/radoxv/tensor) — explicit-lifetime N-dimensional strided tensors, broadcasting, views, and explicit-scale quantized tensors (`tensor.quantized`) with dual GC / `-gc none` verification.
 
 ## Verification & Tooling
 
