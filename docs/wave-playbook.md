@@ -41,16 +41,41 @@ python3 industrial_plan/radoxv-ops.py audit
 # 2. Sync v-repo-template/vlint.toml directly from the installed vlint binary
 python3 industrial_plan/radoxv-ops.py sync-vlint-template
 
-# 3. Re-align GitHub repo settings (topics, discussions, allow_update_branch, secret scanning, skip-changelog)
+# 3. Re-align GitHub repo settings (topics, discussions, allow_update_branch, allow_auto_merge, secret scanning, skip-changelog)
 python3 industrial_plan/radoxv-ops.py harden-all --apply
 
 # 4. Refresh v_deps and missing vlint rules in an existing repo (ready for a single chore PR)
 python3 industrial_plan/radoxv-ops.py sync-repo <repo> --apply
 
-# 5. Scaffold a new repo and render its kickoff from live GitHub tags
+# 5. Arm GitHub auto-merge on chore PRs, watch PR events (zero polling), and fast-forward clean local mains
+gh pr merge <N> -R radoxv/<repo> --auto --squash --delete-branch
+python3 industrial_plan/radoxv-ops.py watch-prs --timeout 30m
+python3 industrial_plan/radoxv-ops.py sync-main
+
+# 6. Inspect milestone events emitted by the Copilot CLI agentStop hook (awaiting_drift_approve, released)
+python3 industrial_plan/radoxv-ops.py events
+
+# 7. Scaffold a new repo and render its kickoff from live GitHub tags
 python3 industrial_plan/radoxv-ops.py scaffold <repo>
 python3 industrial_plan/radoxv-ops.py render-kickoff <repo>
 ```
+
+### Event-Driven Hooks (3 Layers, Owner Gates Preserved)
+
+- **GitHub Auto-Merge (server-side):** `harden-all` and `harden-github-repo.sh`
+  enable `allow_auto_merge: true`. Auto-merge is opt-in per PR (`--auto`) and
+  still strictly enforces `ci / ci-gate`; never arm it on unapproved contract
+  or release PRs.
+- **Event-Driven PR Watcher & Safe Local Sync (`watch-prs`, `sync-main`):**
+  uses `gh event listen` (push-only, bounded timeout) to run `sync-main` and
+  emit a Herdr toast on merge or CI failure. `sync-main` fails closed on dirty
+  working trees and unmerged local branches.
+- **Copilot CLI `agentStop` Milestone Hook (`~/.copilot/hooks/radoxv-wave.json`):**
+  runs `industrial_plan/radoxv-hook.py` against `industrial_plan/radoxv-hooks.json`
+  (mechanism/policy split), ignoring subagents, `CONTROL`, and non-`radoxv`
+  directories. Logs state transitions to `.radoxv-events.jsonl` and triggers
+  debounced Herdr toasts only on actionable owner milestones
+  (`awaiting_drift_approve` and `released`).
 
 ## 4. End-of-Wave Retrospective (Run in `CONTROL` Before the Next Wave)
 
