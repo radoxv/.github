@@ -26,6 +26,10 @@ name: V library CI
       run_bridge_provenance:
         type: boolean
         default: true
+      run_drift_check:
+        description: "Run DRIFT contract syntax/schema validation when .drift/config.toml and tools/drift/cli-version are present"
+        type: boolean
+        default: true
       run_windows:
         type: boolean
         default: true
@@ -140,8 +144,32 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
-      - name: Install pinned V dependencies into ~/.vmodules
+      - name: Compute V dependency cache key
+        id: vdeps-key
         if: inputs.v_deps != ''
+        env:
+          V_DEPS: ${{ inputs.v_deps }}
+        shell: bash
+        run: &vdeps_key |
+          python -I - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+
+          material = os.environ["V_DEPS"].encode("utf-8") + b"\0" + Path(".v-version").read_bytes()
+          digest = hashlib.sha256(material).hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as output:
+              output.write(f"key={digest}\n")
+          PY
+      - name: Cache pinned V dependencies
+        id: vdeps-cache
+        if: inputs.v_deps != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.vmodules
+          key: vdeps-${{ runner.os }}-${{ steps.vdeps-key.outputs.key }}
+      - name: Install pinned V dependencies into ~/.vmodules
+        if: inputs.v_deps != '' && steps.vdeps-cache.outputs.cache-hit != 'true'
         env:
           V_DEPS: ${{ inputs.v_deps }}
         shell: bash
@@ -218,12 +246,71 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
-      - name: Install pinned V dependencies into ~/.vmodules
+      - name: Compute V dependency cache key
+        id: vdeps-key
         if: inputs.v_deps != ''
         env:
           V_DEPS: ${{ inputs.v_deps }}
         shell: bash
+        run: *vdeps_key
+      - name: Cache pinned V dependencies
+        id: vdeps-cache
+        if: inputs.v_deps != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.vmodules
+          key: vdeps-${{ runner.os }}-${{ steps.vdeps-key.outputs.key }}
+      - name: Install pinned V dependencies into ~/.vmodules
+        if: inputs.v_deps != '' && steps.vdeps-cache.outputs.cache-hit != 'true'
+        env:
+          V_DEPS: ${{ inputs.v_deps }}
+        shell: bash
         run: *install_v_deps
+      - name: Read pinned DRIFT CLI version
+        id: drift-version
+        if: inputs.run_drift_check && hashFiles('.drift/config.toml') != '' && hashFiles('tools/drift/cli-version') != ''
+        shell: bash
+        run: |
+          python -I - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+
+          version = Path("tools/drift/cli-version").read_text(encoding="utf-8").strip()
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("tools/drift/cli-version must contain a version in X.Y.Z format")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"version={version}\n")
+          PY
+      - name: Cache pinned DRIFT CLI
+        id: drift-cache
+        if: steps.drift-version.outputs.version != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/drift-ci/${{ steps.drift-version.outputs.version }}
+          key: drift-linux-x64-${{ steps.drift-version.outputs.version }}
+      - name: DRIFT contract check
+        if: inputs.run_drift_check && hashFiles('.drift/config.toml') != '' && hashFiles('tools/drift/cli-version') != ''
+        shell: bash
+        env:
+          DRIFT_VER: ${{ steps.drift-version.outputs.version }}
+          DRIFT_CACHE_HIT: ${{ steps.drift-cache.outputs.cache-hit }}
+        run: |
+          install_dir="$HOME/.cache/drift-ci/$DRIFT_VER"
+          bundle="drift-${DRIFT_VER}-linux-x64"
+          if [[ "$DRIFT_CACHE_HIT" != true ]]; then
+            download="$PWD/.drift-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            mkdir -- "$download"
+            trap 'rm -rf -- "$download"' EXIT
+            archive="$bundle.tar.gz"
+            release="https://github.com/rad-ox/drift/releases/download/v${DRIFT_VER}"
+            curl -fsSL -o "$download/$archive" "$release/$archive"
+            curl -fsSL -o "$download/SHA256SUMS" "$release/SHA256SUMS"
+            (cd "$download" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
+            mkdir -p -- "$install_dir"
+            tar -xzf "$download/$archive" -C "$install_dir"
+          fi
+          "$install_dir/$bundle/bin/drift" check .drift
       - name: External VMODULES import probe
         if: inputs.run_ext_probe
         run: make ext-probe

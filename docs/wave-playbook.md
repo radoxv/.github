@@ -60,6 +60,48 @@ python3 industrial_plan/radoxv-ops.py scaffold <repo>
 python3 industrial_plan/radoxv-ops.py render-kickoff <repo>
 ```
 
+### Shared CI and Tagged Releases
+
+Pin both reusable workflows to the **same immutable 40-character commit SHA**
+pointed to by the `.github` release tag. Resolve the commit for `v1.0.0` with
+`git ls-remote https://github.com/radoxv/.github.git 'refs/tags/v1.0.0^{}'`.
+Upgrade both pins and version comments together; never use `@main` or mix
+the current pin with a stale SHA.
+
+In the caller's `.github/workflows/ci.yml`, use
+`radoxv/.github/.github/workflows/v-library-ci.yml@<SHA> # v1.0.0` at the
+job level. With `v_deps` set, CI caches `~/.vmodules` by runner OS, the
+dependency list, and `.v-version` on Linux and Windows; an exact hit skips
+dependency clones. Linux quality runs `drift check .drift` with the cached,
+checksum-verified CLI pinned in `tools/drift/cli-version` when both that
+file and `.drift/config.toml` exist. Set `run_drift_check: false` to opt out.
+This validates contract syntax and schema; it does not replace the DRIFT gate
+or owner approval.
+
+In the caller's `.github/workflows/release.yml`, trigger the shared release
+workflow on tag pushes and grant only the permissions it needs:
+
+```yaml
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: radoxv/.github/.github/workflows/v-library-release.yml@<SHA> # v1.0.0
+```
+
+Replace `<SHA>` with the same commit used by CI. The reusable workflow
+accepts only `vX.Y.Z`, verifies version metadata and the matching changelog
+section, packages from the tagged commit, checks `SHA256SUMS`, and generates
+SLSA build provenance before publishing the GitHub Release. Reruns replace
+assets on the existing release. Both `create_release` and `attest_provenance`
+default to `true` and can be disabled independently.
+
 ### Event-Driven Hooks (3 Layers, Owner Gates Preserved)
 
 - **GitHub Auto-Merge (server-side):** `harden-all` and `harden-github-repo.sh`
