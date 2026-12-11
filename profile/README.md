@@ -4,5 +4,20 @@ We build V libraries for predictable, resource-bounded software with minimal
 acyclic dependencies, explicit limits and failure modes, and verification in
 both default-GC and `-gc none` builds.
 
+## Published Libraries
+
 - [`radoxv/base`](https://github.com/radoxv/base) — zero-dependency root foundation for typed values, structured errors, validation, budgets, monotonic context, clocks, configuration, and timing profiles.
 - [`radoxv/memory`](https://github.com/radoxv/memory) — explicit-lifetime memory foundation for buffers, views, aligned allocations, bounded arenas, object and buffer pools, data-oriented layouts, memory-mapped files, and virtual memory adapters.
+- [`radoxv/kernels`](https://github.com/radoxv/kernels) — explicit-policy computational kernels and numeric foundation (CPU dispatch, bits, bytes, arithmetic, random, units, decimal, numeric, statistics, SIMD).
+- [`radoxv/collections`](https://github.com/radoxv/collections) — explicit-lifetime bounded vectors, deques, flat maps, generational slot stores, bounded/concurrent queues, bitsets, hash tables, trees, caches, UTF-8 text, sketches, persistent tries, spatial indexes, and static search layouts.
+- [`radoxv/codec`](https://github.com/radoxv/codec) — authoritative schemas, bounded binary framing, strict JSON, Protobuf/CBOR schema codecs, pinned Unicode text, bounded streaming compression, and C ABI interop.
+- [`radoxv/tasks`](https://github.com/radoxv/tasks) — structured tasks, worker pools, work-stealing, byte I/O, reactor, supervised actors, timers/schedules, and resilience primitives.
+
+## Verification & Tooling
+
+All libraries share our reusable CI (`v-library-ci.yml`) and are verified under
+both default GC and `-gc none` (ASan/LSan/UBSan + TSan), enforced by
+[`vlint`](https://github.com/rad-ox/vlint), behavioural contracts via
+[`DRIFT`](https://github.com/rad-ox/drift), test-adequacy reviews via
+[`Countergreen`](https://github.com/rad-ox/countergreen), and evidence-bound
+release/handoff checks via [`Assertide`](https://github.com/rad-ox/assertide).
