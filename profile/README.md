@@ -21,6 +21,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/tensor`](https://github.com/radoxv/tensor) — explicit-lifetime N-dimensional strided tensors, broadcasting, views, and explicit-scale quantized tensors (`tensor.quantized`) with dual GC / `-gc none` verification.
 - [`radoxv/embedded`](https://github.com/radoxv/embedded) — explicit-policy HAL buses, deterministic drivers, bounded RTOS queues/timers, static memory pools, hardware watchdogs, wear-leveled flash, and board profiles.
 - [`radoxv/inspect`](https://github.com/radoxv/inspect) — static source/AST analysis, architectural DAG/layer auditing, API surface diffing, effect/lifetime checks, build/artifact profiles, and bounded specification exploration.
+- [`radoxv/compute`](https://github.com/radoxv/compute) — explicit-policy compute device discovery, cost models, pinned/staged buffers, fences, and deterministic execution plans (`compute.plan`) over `radoxv/tensor`.
 
 ## Verification & Tooling
 
