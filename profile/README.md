@@ -25,6 +25,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/query`](https://github.com/radoxv/query) — explicit-policy columnar batches, typed expression evaluation, logical/physical query planner and optimizer, bounded spill-to-disk execution, and `flow` streaming bridge.
 - [`radoxv/security`](https://github.com/radoxv/security) — explicit-policy cryptographic primitives, post-quantum KEM/signatures, zeroized secrets, identities, capabilities, policy evaluation, provenance/attestation, sandboxing, vulnerability scanning, and privacy redaction.
 - [`radoxv/observations`](https://github.com/radoxv/observations) — explicit-policy sensor measurements with dimensional units, propagated uncertainty, quality/usability matrices, and bounded time-series aggregation.
+- [`radoxv/search`](https://github.com/radoxv/search) — explicit-policy BM25 full-text inverted indexes, HNSW approximate nearest-neighbor graphs, product quantization (`PQ`), and hybrid lexical/vector search.
 
 ## Verification & Tooling
 
