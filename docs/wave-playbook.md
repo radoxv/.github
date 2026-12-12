@@ -29,13 +29,18 @@ Keep two workspaces cleanly separated:
 | Phase 5 · Release / Handoff | **`assertide`** | Verify that completion and release claims match fresh HEAD evidence (CI, DRIFT, Countergreen, `SHA256SUMS`) with no silent scope or authority escalation. |
 | Cross-Wave Maintenance | `keelpin` · `riskweir` | `keelpin` for versioned dependency bumps / workaround retirement; `riskweir` for Phase 06 (`radoxv/ai`) evaluation/promotion gates. |
 
+After Phase 3 review, commit the structure, docs, interfaces and contracts
+locally before starting Phase 4. Keep that SHA as the Countergreen base:
+`worktree_snapshot.py` needs a committed base to diff against the Phase 4
+implementation. Start Phase 4 with a clean working tree; no push is needed.
+
 ## 3. Seamless Cross-Repo Sync (`industrial_plan/radoxv-ops.py`)
 
 Never let GitHub settings, `vlint.toml`, `v_deps`, or org docs silently drift
 across repositories. Run from `CONTROL`:
 
 ```sh
-# 1. Inspect every repo for settings, rulesets, vlint rules, v_deps, AGENTS.md, and org profile drift
+# 1. Inspect repo settings, rulesets, vlint rules, v_deps, org docs, and local error-code drift
 python3 industrial_plan/radoxv-ops.py audit
 
 # 2. Sync v-repo-template/vlint.toml directly from the installed vlint binary
@@ -55,7 +60,7 @@ python3 industrial_plan/radoxv-ops.py sync-main
 # 6. Inspect milestone events emitted by the Copilot CLI agentStop hook (awaiting_drift_approve, released)
 python3 industrial_plan/radoxv-ops.py events
 
-# 7. Scaffold a new repo and render its kickoff from live GitHub tags
+# 7. Scaffold a new repo and render its kickoff from live tags and the error-range registry
 python3 industrial_plan/radoxv-ops.py scaffold <repo>
 python3 industrial_plan/radoxv-ops.py render-kickoff <repo>
 ```
