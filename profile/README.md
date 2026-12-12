@@ -28,6 +28,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/search`](https://github.com/radoxv/search) — explicit-policy BM25 full-text inverted indexes, HNSW approximate nearest-neighbor graphs, product quantization (`PQ`), and hybrid lexical/vector search.
 - [`radoxv/linalg`](https://github.com/radoxv/linalg) — explicit-policy dense linear algebra, decompositions (LU/QR/Cholesky/SVD/eigen), DSP/signal filtering and FFT, nonlinear optimization, and reverse-mode autodiff over `radoxv/tensor`.
 - [`radoxv/simulation`](https://github.com/radoxv/simulation) — explicit-policy deterministic discrete-event simulation, fault injection, reproducible trace digests, fixed-step integrators (`simulation.engine`), and bounded robotics simulation harnesses (`simulation.robotics_sim`).
+- [`radoxv/wire`](https://github.com/radoxv/wire) — explicit-policy networking and industrial protocols: HTTP, RPC, messaging, MQTT, CoAP, BLE, Thread, Matter, LoRaWAN, Modbus, OPC UA, CAN, DDS, discovery, and time synchronization.
 
 ## Verification & Tooling
 
