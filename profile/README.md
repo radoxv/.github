@@ -22,6 +22,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/embedded`](https://github.com/radoxv/embedded) — explicit-policy HAL buses, deterministic drivers, bounded RTOS queues/timers, static memory pools, hardware watchdogs, wear-leveled flash, and board profiles.
 - [`radoxv/inspect`](https://github.com/radoxv/inspect) — static source/AST analysis, architectural DAG/layer auditing, API surface diffing, effect/lifetime checks, build/artifact profiles, and bounded specification exploration.
 - [`radoxv/compute`](https://github.com/radoxv/compute) — explicit-policy compute device discovery, cost models, pinned/staged buffers, fences, and deterministic execution plans (`compute.plan`) over `radoxv/tensor`.
+- [`radoxv/query`](https://github.com/radoxv/query) — explicit-policy columnar batches, typed expression evaluation, logical/physical query planner and optimizer, bounded spill-to-disk execution, and `flow` streaming bridge.
 
 ## Verification & Tooling
 
