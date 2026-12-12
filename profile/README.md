@@ -26,6 +26,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/security`](https://github.com/radoxv/security) — explicit-policy cryptographic primitives, post-quantum KEM/signatures, zeroized secrets, identities, capabilities, policy evaluation, provenance/attestation, sandboxing, vulnerability scanning, and privacy redaction.
 - [`radoxv/observations`](https://github.com/radoxv/observations) — explicit-policy sensor measurements with dimensional units, propagated uncertainty, quality/usability matrices, and bounded time-series aggregation.
 - [`radoxv/search`](https://github.com/radoxv/search) — explicit-policy BM25 full-text inverted indexes, HNSW approximate nearest-neighbor graphs, product quantization (`PQ`), and hybrid lexical/vector search.
+- [`radoxv/linalg`](https://github.com/radoxv/linalg) — explicit-policy dense linear algebra, decompositions (LU/QR/Cholesky/SVD/eigen), DSP/signal filtering and FFT, nonlinear optimization, and reverse-mode autodiff over `radoxv/tensor`.
 
 ## Verification & Tooling
 

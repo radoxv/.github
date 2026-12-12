@@ -33,6 +33,10 @@ name: V library CI
       run_windows:
         type: boolean
         default: true
+      run_windows_gcc:
+        description: "Windows MinGW GCC compile-and-link check mode: auto (when non-test .v files contain #flag windows), true, or false"
+        type: string
+        default: 'auto'
       v_deps:
         description: "Comma-separated pinned V dependencies in format owner/repo@ref:modname (e.g. radoxv/base@v0.2.0:base)"
         required: false
@@ -225,6 +229,83 @@ jobs:
         if: hashFiles('tools/check_imports.py') != ''
         run: python tools/check_imports.py
       - run: python tools/test.py --format --vet
+      - name: Windows MinGW GCC compile-and-link check
+        if: matrix.os == 'windows-latest' && inputs.run_windows_gcc != 'false'
+        shell: bash
+        env:
+          RUN_WINDOWS_GCC: ${{ inputs.run_windows_gcc }}
+          NoDefaultCurrentDirectoryInExePath: '1'
+        run: |
+          case "$RUN_WINDOWS_GCC" in
+            auto|true) ;;
+            false) exit 0 ;;
+            *)
+              echo 'run_windows_gcc must be auto, true, or false.' >&2
+              exit 1
+              ;;
+          esac
+
+          python -I - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+
+          ignored = {"tools", "vendor", "dist", "build"}
+          test_ignored = ignored | {"drift_tests", "profiles", "governance", "verifier", "__pycache__"}
+
+          def sources(excluded):
+              for root, dirs, files in os.walk("."):
+                  dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in excluded)
+                  for name in sorted(files):
+                      if name.endswith(".v") and not name.startswith("."):
+                          yield Path(root) / name
+
+          def has_windows_flag(path):
+              with path.open(encoding="utf-8-sig") as source:
+                  return any(re.match(r"#flag\s+windows(?:\s|$)", line.strip()) for line in source)
+
+          if os.environ["RUN_WINDOWS_GCC"] == "auto" and not any(
+              has_windows_flag(path) for path in sources(ignored) if not path.name.endswith("_test.v")
+          ):
+              print("No #flag windows directives found; skipping MinGW GCC check.")
+              raise SystemExit(0)
+
+          gcc = shutil.which("gcc")
+          if gcc is None:
+              for directory in (Path("C:/msys64/mingw64/bin"), Path("C:/ProgramData/chocolatey/bin")):
+                  gcc = shutil.which("gcc", path=str(directory))
+                  if gcc is not None:
+                      os.environ["PATH"] = str(directory) + os.pathsep + os.environ["PATH"]
+                      break
+          if gcc is None:
+              raise SystemExit("MinGW GCC check requires gcc on PATH or in a known MinGW installation.")
+          subprocess.run([gcc, "--version"], check=True)
+
+          v = shutil.which("v")
+          if v is None:
+              raise SystemExit("MinGW GCC check requires v on PATH.")
+          v_gcc = [v, "-cc", "gcc", "-cflags", "-Werror=implicit-function-declaration"]
+          paths = list(sources(test_ignored))
+          for path in paths:
+              if path.name.endswith("_test.v"):
+                  subprocess.run([*v_gcc, "test", str(path)], check=True)
+          for path in paths:
+              if path.match("examples/*/main.v") and len(path.parts) == 3:
+                  subprocess.run([*v_gcc, "run", str(path.parent)], check=True)
+          PY
+      - name: Reject incorrectly capitalized Windows GCC opt-out
+        # GitHub Actions compares strings case-insensitively in conditions.
+        if: matrix.os == 'windows-latest' && inputs.run_windows_gcc == 'false'
+        shell: bash
+        env:
+          RUN_WINDOWS_GCC: ${{ inputs.run_windows_gcc }}
+        run: |
+          if [[ "$RUN_WINDOWS_GCC" != false ]]; then
+            echo 'run_windows_gcc must be auto, true, or false.' >&2
+            exit 1
+          fi
 
   linux-quality:
     needs: [changes]
