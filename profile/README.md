@@ -30,6 +30,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/simulation`](https://github.com/radoxv/simulation) — explicit-policy deterministic discrete-event simulation, fault injection, reproducible trace digests, fixed-step integrators (`simulation.engine`), and bounded robotics simulation harnesses (`simulation.robotics_sim`).
 - [`radoxv/wire`](https://github.com/radoxv/wire) — explicit-policy networking and industrial protocols: HTTP, RPC, messaging, MQTT, CoAP, BLE, Thread, Matter, LoRaWAN, Modbus, OPC UA, CAN, DDS, discovery, and time synchronization.
 - [`radoxv/app`](https://github.com/radoxv/app) — explicit-policy application runtime: lifecycle/event loop, UI tree, terminal cell renderer, media buffers, generational ECS, structured documents, and capability-gated plugins.
+- [`radoxv/geometry`](https://github.com/radoxv/geometry) — explicit-policy 2D/3D computational geometry, adaptive predicates, WGS84/geodesic coordinates (`geometry.geo`), and bounded spatial indexes (`geometry.spatial`).
 
 ## Verification & Tooling
 
