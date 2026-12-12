@@ -27,6 +27,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/observations`](https://github.com/radoxv/observations) — explicit-policy sensor measurements with dimensional units, propagated uncertainty, quality/usability matrices, and bounded time-series aggregation.
 - [`radoxv/search`](https://github.com/radoxv/search) — explicit-policy BM25 full-text inverted indexes, HNSW approximate nearest-neighbor graphs, product quantization (`PQ`), and hybrid lexical/vector search.
 - [`radoxv/linalg`](https://github.com/radoxv/linalg) — explicit-policy dense linear algebra, decompositions (LU/QR/Cholesky/SVD/eigen), DSP/signal filtering and FFT, nonlinear optimization, and reverse-mode autodiff over `radoxv/tensor`.
+- [`radoxv/simulation`](https://github.com/radoxv/simulation) — explicit-policy deterministic discrete-event simulation, fault injection, reproducible trace digests, fixed-step integrators (`simulation.engine`), and bounded robotics simulation harnesses (`simulation.robotics_sim`).
 
 ## Verification & Tooling
 
