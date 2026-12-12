@@ -32,6 +32,7 @@ both default-GC and `-gc none` builds.
 - [`radoxv/app`](https://github.com/radoxv/app) — explicit-policy application runtime: lifecycle/event loop, UI tree, terminal cell renderer, media buffers, generational ECS, structured documents, and capability-gated plugins.
 - [`radoxv/geometry`](https://github.com/radoxv/geometry) — explicit-policy 2D/3D computational geometry, adaptive predicates, WGS84/geodesic coordinates (`geometry.geo`), and bounded spatial indexes (`geometry.spatial`).
 - [`radoxv/syncdata`](https://github.com/radoxv/syncdata) — explicit-policy state/op CRDTs, causal changesets, hybrid logical clocks (`syncdata.clock`), Merkle sync trees (`syncdata.merkle`), and deterministic Raft replication (`syncdata.replica`).
+- [`radoxv/energy`](https://github.com/radoxv/energy) — explicit-policy power/energy metering, carbon accounting, energy budgets, workload scheduling, grid dispatch, and embedded power profiles.
 
 ## Verification & Tooling
 
