@@ -33,6 +33,8 @@ both default-GC and `-gc none` builds.
 - [`radoxv/geometry`](https://github.com/radoxv/geometry) — explicit-policy 2D/3D computational geometry, adaptive predicates, WGS84/geodesic coordinates (`geometry.geo`), and bounded spatial indexes (`geometry.spatial`).
 - [`radoxv/syncdata`](https://github.com/radoxv/syncdata) — explicit-policy state/op CRDTs, causal changesets, hybrid logical clocks (`syncdata.clock`), Merkle sync trees (`syncdata.merkle`), and deterministic Raft replication (`syncdata.replica`).
 - [`radoxv/energy`](https://github.com/radoxv/energy) — explicit-policy power/energy metering, carbon accounting, energy budgets, workload scheduling, grid dispatch, and embedded power profiles.
+- [`radoxv/ai`](https://github.com/radoxv/ai) — explicit-policy AI runtime and assurance stack across 22 surfaces: models, tokenizers, KV cache, inference/generation, structured outputs, retrieval, guardrails, tool-calling, runs, training, serving, skills, agents, edge/tiny, embodied/VLA/world, and `riskweir`-compatible `ai.eval`.
+- [`radoxv/quantum`](https://github.com/radoxv/quantum) — explicit-policy quantum circuits, QASM I/O, statevector and stabilizer simulation, noise channels, circuit compilation, resource estimation, QEC decoders, and provider adapters.
 
 ## Verification & Tooling
 
