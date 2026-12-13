@@ -12,13 +12,21 @@ name: V library release
         type: boolean
         default: true
       require_ci_gate:
-        description: "Require a passing 'ci / ci-gate' check-run or commit status on the tagged commit SHA before publishing"
+        description: "Require a coherent passing GitHub Actions full CI check suite (ci-gate, docs-check, native, linux-quality) on the tagged commit SHA before publishing"
         type: boolean
         default: true
       run_consumer_smoke:
         description: "Extract the packaged release tarball into an isolated directory and compile and run an external consumer smoke test"
         type: boolean
         default: true
+      attach_drift_evidence:
+        description: "Run read-only DRIFT contract gate when .drift/config.toml and tools/drift/cli-version exist and attach verified drift-gate-evidence.json as a separate release asset"
+        type: boolean
+        default: false
+    secrets:
+      ci_gate_token:
+        description: "Optional token with checks:read and statuses:read for private repositories or to avoid anonymous API quota during require_ci_gate"
+        required: false
 
 permissions:
   contents: write
@@ -31,7 +39,7 @@ env:
 jobs:
   verify-and-package:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
@@ -43,18 +51,383 @@ jobs:
       tarball_sha256: ${{ steps.package.outputs.tarball_sha256 }}
       sums_sha256: ${{ steps.package.outputs.sums_sha256 }}
       notes_sha256: ${{ steps.package.outputs.notes_sha256 }}
+      drift_evidence_name: ${{ steps.drift.outputs.evidence_name }}
+      drift_evidence_sha256: ${{ steps.drift.outputs.evidence_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Resolve caller CI metadata
+        id: ci-meta
+        if: inputs.require_ci_gate || inputs.run_consumer_smoke || (inputs.attach_drift_evidence && hashFiles('.drift/config.toml') != '' && hashFiles('tools/drift/cli-version') != '')
+        shell: bash
+        env:
+          REQUIRE_CI_GATE: ${{ inputs.require_ci_gate }}
+        run: |
+          python3 -I - <<'PY'
+          from __future__ import annotations
+
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+          import textwrap
+
+          ci_path = Path(".github/workflows/ci.yml")
+          require_ci_gate = os.environ.get("REQUIRE_CI_GATE", "true").strip().lower() == "true"
+          dep_re = re.compile(
+              r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_./+-]+):([A-Za-z_][A-Za-z0-9_]*)"
+          )
+          prefix_re = re.compile(r"^[A-Za-z0-9_. ()/-]+$")
+
+          # YAML 1.2 strict loader helper snippet (only true/false are booleans; rejects YAML 1.1 on/off/yes/no as bools).
+          YAML12_HELPER = textwrap.dedent("""\
+          import json, re, sys, yaml
+
+          class Yaml12Loader(yaml.SafeLoader):
+              pass
+
+          for ch, resolvers in list(Yaml12Loader.yaml_implicit_resolvers.items()):
+              Yaml12Loader.yaml_implicit_resolvers[ch] = [
+                  (tag, pat) for tag, pat in resolvers if tag != "tag:yaml.org,2002:bool"
+              ]
+          Yaml12Loader.add_implicit_resolver(
+              "tag:yaml.org,2002:bool",
+              re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+              list("tTfF"),
+          )
+          doc = yaml.load(sys.stdin.read(), Loader=Yaml12Loader)
+          print(json.dumps(doc))
+          """)
+
+          def load_yaml_doc(path: Path) -> dict | None:
+              text = path.read_text(encoding="utf-8")
+              try:
+                  import yaml  # type: ignore[import-not-found]
+
+                  class Yaml12Loader(yaml.SafeLoader):
+                      pass
+
+                  for ch, resolvers in list(Yaml12Loader.yaml_implicit_resolvers.items()):
+                      Yaml12Loader.yaml_implicit_resolvers[ch] = [
+                          (tag, pat) for tag, pat in resolvers if tag != "tag:yaml.org,2002:bool"
+                      ]
+                  Yaml12Loader.add_implicit_resolver(
+                      "tag:yaml.org,2002:bool",
+                      re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+                      list("tTfF"),
+                  )
+                  doc = yaml.load(text, Loader=Yaml12Loader)
+                  return doc if isinstance(doc, dict) else {}
+              except ModuleNotFoundError:
+                  pass
+              for py_bin in ("/usr/bin/python3", shutil.which("python3") or ""):
+                  if not py_bin or not Path(py_bin).is_file():
+                      continue
+                  probe = subprocess.run(
+                      [py_bin, "-c", YAML12_HELPER],
+                      input=text,
+                      text=True,
+                      capture_output=True,
+                  )
+                  if probe.returncode == 0 and probe.stdout.strip():
+                      doc = json.loads(probe.stdout)
+                      return doc if isinstance(doc, dict) else {}
+              return None
+
+          def strip_yaml_comment(text: str) -> str:
+              in_single = False
+              in_double = False
+              i = 0
+              while i < len(text):
+                  ch = text[i]
+                  if ch == "'" and not in_double:
+                      if in_single and i + 1 < len(text) and text[i + 1] == "'":
+                          i += 2
+                          continue
+                      in_single = not in_single
+                  elif ch == '"' and not in_single:
+                      if in_double and i > 0 and text[i - 1] == "\\":
+                          i += 1
+                          continue
+                      in_double = not in_double
+                  elif ch == "#" and not in_single and not in_double and (i == 0 or text[i - 1].isspace()):
+                      return text[:i].rstrip()
+                  i += 1
+              return text.rstrip()
+
+          def parse_yaml12_scalar(raw: str, path: Path, key: str) -> object:
+              s = raw.strip()
+              if not s or s in ("null", "Null", "NULL", "~"):
+                  return None
+              if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+                  quote = s[0]
+                  inner = s[1:-1]
+                  return inner.replace("''", "'") if quote == "'" else inner
+              if s in ("true", "True", "TRUE"):
+                  return True
+              if s in ("false", "False", "FALSE"):
+                  return False
+              return s
+
+          reusable_ci_re = re.compile(r"^[A-Za-z0-9_.-]+/\.github/\.github/workflows/v-library-ci\.yml@[^\s]+$")
+
+          def parse_flow_mapping(text: str, path: Path, depth_limit: int = 4) -> dict[str, object]:
+              if depth_limit <= 0:
+                  raise SystemExit(f"Inline flow mapping nesting limit exceeded in {path}")
+              inner = text.strip()
+              if not (inner.startswith("{") and inner.endswith("}")):
+                  raise SystemExit(f"Unsupported inline flow mapping in {path}: {text!r}")
+              inner = inner[1:-1].strip()
+              if not inner:
+                  return {}
+              entries: list[str] = []
+              buf: list[str] = []
+              in_s = in_d = False
+              depth = 0
+              i = 0
+              while i < len(inner):
+                  ch = inner[i]
+                  if ch == "'" and not in_d:
+                      if in_s and i + 1 < len(inner) and inner[i + 1] == "'":
+                          buf.append("''")
+                          i += 2
+                          continue
+                      in_s = not in_s
+                  elif ch == '"' and not in_s:
+                      if in_d and i > 0 and inner[i - 1] == "\\":
+                          buf.append(ch)
+                          i += 1
+                          continue
+                      in_d = not in_d
+                  elif not in_s and not in_d:
+                      if ch in "{[":
+                          depth += 1
+                      elif ch in "}]":
+                          depth -= 1
+                      elif ch == "," and depth == 0:
+                          entries.append("".join(buf).strip())
+                          buf = []
+                          i += 1
+                          continue
+                  buf.append(ch)
+                  i += 1
+              if in_s or in_d or depth != 0:
+                  raise SystemExit(f"Malformed inline flow mapping in {path}: {text!r}")
+              tail = "".join(buf).strip()
+              if tail:
+                  entries.append(tail)
+              result: dict[str, object] = {}
+              for entry in entries:
+                  sep = entry.find(":")
+                  if sep <= 0:
+                      raise SystemExit(f"Malformed flow mapping entry in {path}: {entry!r}")
+                  k_raw = entry[:sep].strip()
+                  if len(k_raw) >= 2 and k_raw[0] == k_raw[-1] and k_raw[0] in ("'", '"'):
+                      k_raw = k_raw[1:-1]
+                  v_raw = entry[sep + 1:].strip()
+                  if v_raw.startswith("{"):
+                      result[k_raw] = parse_flow_mapping(v_raw, path, depth_limit - 1)
+                  elif v_raw.startswith("["):
+                      raise SystemExit(f"Unsupported nested flow sequence for {k_raw!r} in {path}")
+                  else:
+                      result[k_raw] = parse_yaml12_scalar(v_raw, path, k_raw)
+              return result
+
+          def interpret_jobs(jobs: dict[str, dict], path: Path) -> tuple[bool, str, bool, str]:
+              reusable: list[tuple[str, dict]] = []
+              for job_id, job in jobs.items():
+                  if not isinstance(job, dict):
+                      continue
+                  uses = job.get("uses")
+                  if isinstance(uses, str) and reusable_ci_re.fullmatch(uses.strip()):
+                      reusable.append((str(job_id), job))
+              if not reusable:
+                  return False, "ci", True, ""
+              if len(reusable) > 1:
+                  raise SystemExit(f"Expected at most one reusable v-library-ci.yml job in {path}, found {len(reusable)}")
+              job_id, job = reusable[0]
+              raw_name = job.get("name")
+              prefix = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else job_id.strip()
+              with_block = job.get("with")
+              run_windows = True
+              v_deps = ""
+              if isinstance(with_block, dict):
+                  if "run_windows" in with_block:
+                      rw = with_block["run_windows"]
+                      if type(rw) is bool:
+                          run_windows = rw
+                      else:
+                          raise SystemExit(
+                              f"Unsupported non-boolean run_windows value in {path}: {rw!r} "
+                              "(use unquoted YAML 1.2 true or false)"
+                          )
+                  if "v_deps" in with_block:
+                      val = with_block["v_deps"]
+                      if val is None:
+                          v_deps = ""
+                      elif isinstance(val, str):
+                          v_deps = "".join(val.split())
+                      else:
+                          raise SystemExit(f"Unsupported non-string v_deps value in {path}: {val!r}")
+              elif with_block is not None:
+                  raise SystemExit(f"Unsupported non-mapping 'with' block in {path}: {with_block!r}")
+              return True, prefix, run_windows, v_deps
+
+          def parse_jobs_fallback(path: Path) -> dict[str, dict]:
+              # Order-independent job-scoped fallback when PyYAML is unavailable:
+              # collects each complete job's fields before interpreting them.
+              lines = path.read_text(encoding="utf-8").splitlines()
+              jobs: dict[str, dict] = {}
+              jobs_indent: int | None = None
+              job_indent: int | None = None
+              cur_job_id: str | None = None
+              in_with = False
+              with_indent: int | None = None
+              i = 0
+              while i < len(lines):
+                  raw = lines[i]
+                  stripped = raw.strip()
+                  if not stripped or stripped.startswith("#"):
+                      i += 1
+                      continue
+                  indent = len(raw) - len(raw.lstrip(" \t"))
+                  cleaned = strip_yaml_comment(stripped)
+                  if jobs_indent is None:
+                      if re.fullmatch(r"['\"]?jobs['\"]?\s*:", cleaned):
+                          jobs_indent = indent
+                      i += 1
+                      continue
+                  if indent <= jobs_indent:
+                      break
+                  if job_indent is None or indent <= job_indent:
+                      job_indent = indent
+                      m_job = re.match(r"^['\"]?([A-Za-z0-9_.-]+)['\"]?\s*:(.*)$", cleaned)
+                      cur_job_id = m_job.group(1) if m_job else None
+                      job_rest = m_job.group(2).strip() if m_job else ""
+                      if cur_job_id is not None:
+                          if job_rest.startswith("{"):
+                              jobs[cur_job_id] = parse_flow_mapping(job_rest, path)
+                              cur_job_id = None
+                          elif job_rest:
+                              raise SystemExit(f"Unsupported inline job mapping in {path}: {cleaned!r}")
+                          else:
+                              jobs.setdefault(cur_job_id, {})
+                      in_with = False
+                      with_indent = None
+                      i += 1
+                      continue
+                  if cur_job_id is None:
+                      i += 1
+                      continue
+                  job_obj = jobs[cur_job_id]
+                  if in_with and with_indent is not None and indent <= with_indent:
+                      in_with = False
+                      with_indent = None
+                  if not in_with:
+                      m_field = re.match(r"^['\"]?([A-Za-z0-9_-]+)['\"]?\s*:(.*)$", cleaned)
+                      if not m_field:
+                          i += 1
+                          continue
+                      fkey, frest = m_field.group(1), m_field.group(2).strip()
+                      if fkey == "with":
+                          if frest.startswith("{"):
+                              job_obj["with"] = parse_flow_mapping(frest, path)
+                          elif not frest:
+                              job_obj.setdefault("with", {})
+                              in_with = True
+                              with_indent = indent
+                          else:
+                              raise SystemExit(f"Unsupported 'with' form in {path}: {frest!r}")
+                          i += 1
+                          continue
+                      if fkey in ("name", "uses"):
+                          job_obj[fkey] = parse_yaml12_scalar(frest, path, fkey)
+                      i += 1
+                      continue
+                  m_wkey = re.match(r"^['\"]?([A-Za-z0-9_-]+)['\"]?\s*:(.*)$", cleaned)
+                  if not m_wkey:
+                      i += 1
+                      continue
+                  wkey, raw_val = m_wkey.group(1), m_wkey.group(2).strip()
+                  if raw_val in ("|", "|-", "|+", ">", ">-", ">+"):
+                      block: list[str] = []
+                      i += 1
+                      while i < len(lines):
+                          line = lines[i]
+                          if not line.strip():
+                              i += 1
+                              continue
+                          if len(line) - len(line.lstrip(" \t")) <= indent:
+                              break
+                          block.append(line.strip())
+                          i += 1
+                      job_obj["with"][wkey] = "".join(block)
+                      continue
+                  parts = [raw_val] if raw_val else []
+                  i += 1
+                  while i < len(lines):
+                      line = lines[i]
+                      if not line.strip() or line.lstrip().startswith("#"):
+                          i += 1
+                          continue
+                      if len(line) - len(line.lstrip(" \t")) <= indent:
+                          break
+                      parts.append(strip_yaml_comment(line.strip()).strip())
+                      i += 1
+                  joined = " ".join(parts).strip()
+                  job_obj["with"][wkey] = parse_yaml12_scalar(joined, path, wkey)
+              return jobs
+
+          found_ci_job = False
+          ci_job_prefix = "ci"
+          run_windows = True
+          v_deps = ""
+          if ci_path.is_file():
+              doc = load_yaml_doc(ci_path)
+              if doc is not None:
+                  jobs_map = doc.get("jobs") if isinstance(doc.get("jobs"), dict) else {}
+              else:
+                  jobs_map = parse_jobs_fallback(ci_path)
+              found_ci_job, ci_job_prefix, run_windows, v_deps = interpret_jobs(jobs_map, ci_path)
+
+          if require_ci_gate and not found_ci_job:
+              raise SystemExit(
+                  f"require_ci_gate=true requires a reusable v-library-ci.yml job in {ci_path}; "
+                  "none was found. Add .github/workflows/ci.yml calling v-library-ci.yml or pass "
+                  "require_ci_gate: false for an explicit opt-out."
+              )
+          if not prefix_re.fullmatch(ci_job_prefix):
+              raise SystemExit(f"Invalid caller CI job prefix in {ci_path}: {ci_job_prefix!r}")
+          if v_deps:
+              for idx, item in enumerate(v_deps.split(","), start=1):
+                  if dep_re.fullmatch(item) is None:
+                      raise SystemExit(
+                          f"Invalid v_deps entry at position {idx} in {ci_path}: {item!r}"
+                      )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as out:
+              out.write(f"ci_job_prefix={ci_job_prefix}\n")
+              out.write(f"run_windows={'true' if run_windows else 'false'}\n")
+              out.write(f"v_deps={v_deps}\n")
+          print(
+              f"Resolved caller CI metadata: found={found_ci_job} prefix={ci_job_prefix!r} "
+              f"run_windows={run_windows} v_deps_count={len(v_deps.split(',')) if v_deps else 0}"
+          )
+          PY
+
       - name: Validate tag and verify CI gate on tagged commit
         id: tag
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.ci_gate_token || github.token }}
           REQUIRE_CI_GATE: ${{ inputs.require_ci_gate }}
+          CI_JOB_PREFIX: ${{ steps.ci-meta.outputs.ci_job_prefix }}
+          RUN_WINDOWS: ${{ steps.ci-meta.outputs.run_windows }}
         run: |
           if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
             echo 'Release requires a vX.Y.Z tag.' >&2
@@ -92,7 +465,6 @@ jobs:
           import sys
           import time
           import urllib.error
-          import urllib.parse
           import urllib.request
 
           sha = sys.argv[1]
@@ -103,7 +475,19 @@ jobs:
           if not api_base.startswith("https://"):
               raise SystemExit(f"Unsupported GITHUB_API_URL scheme: {api_base!r}")
           token = os.environ.get("GH_TOKEN", "").strip()
-          gate_name = "ci / ci-gate"
+          prefix = os.environ.get("CI_JOB_PREFIX", "ci").strip() or "ci"
+          run_windows = os.environ.get("RUN_WINDOWS", "true").strip().lower() != "false"
+          gate_name = f"{prefix} / ci-gate"
+          unexpanded_native = f"{prefix} / native"
+          required_checks = [
+              gate_name,
+              f"{prefix} / docs-check",
+              f"{prefix} / native (ubuntu-latest)",
+              f"{prefix} / linux-quality",
+          ]
+          if run_windows:
+              required_checks.append(f"{prefix} / native (windows-latest)")
+          ci_relevant_names = set(required_checks) | {unexpanded_native, f"{prefix} / changes"}
           max_pages = 20
 
           def next_link(link_header: str | None) -> str | None:
@@ -150,12 +534,13 @@ jobs:
                           auth_mode = "authenticated" if (use_token and token) else "unauthenticated"
                           raise SystemExit(
                               f"GitHub API rate limit exceeded ({auth_mode}, HTTP {err.code}, reset={reset}) "
-                              f"while checking '{gate_name}' for {url}. "
-                              "Re-run after reset or grant 'checks: read' and 'statuses: read' to avoid anonymous quota."
+                              f"while checking CI gate for {url}. "
+                              "Re-run after reset or pass optional secret 'ci_gate_token' (with checks:read and "
+                              "statuses:read) to avoid anonymous quota."
                           )
                       if err.code == 403 and use_token and token:
-                          # Caller workflows may only grant contents/id-token/attestations;
-                          # public check-runs and commit statuses are readable without auth.
+                          # verify-and-package uses permissions: contents: read so existing 3-permission
+                          # public callers need zero changes; public check-runs/statuses are readable anonymously.
                           return request_json(url, use_token=False)
                       if err.code in (500, 502, 503, 504) and attempt < 2:
                           last_err = err
@@ -163,7 +548,8 @@ jobs:
                           continue
                       raise SystemExit(
                           f"GitHub API request failed ({err.code}) for {url}: {body or err.reason}. "
-                          "If this repository is private, grant 'checks: read' and 'statuses: read' to the caller workflow."
+                          "If this repository is private, pass optional secret 'ci_gate_token' "
+                          "(with checks:read and statuses:read) to v-library-release.yml."
                       )
                   except OSError as err:
                       if attempt < 2:
@@ -191,64 +577,30 @@ jobs:
                   url = nxt
               return items
 
-          check_runs_url = (
-              f"{api_base}/repos/{repo}/commits/{sha}/check-runs"
-              f"?check_name={urllib.parse.quote(gate_name, safe='')}&filter=all&per_page=100"
-          )
-          raw_check_runs = fetch_paginated(check_runs_url, "check_runs")
-          matching_runs = [
-              cr for cr in raw_check_runs
-              if isinstance(cr, dict)
-              and cr.get("name") == gate_name
-              and cr.get("head_sha") == sha
-              and (cr.get("app") or {}).get("slug") == "github-actions"
-          ]
-
-          statuses_url = f"{api_base}/repos/{repo}/commits/{sha}/status?per_page=100"
-          raw_statuses = fetch_paginated(statuses_url, "statuses")
-          matching_statuses = [
-              st for st in raw_statuses
-              if isinstance(st, dict) and st.get("context") == gate_name
-          ]
-
-          if not matching_runs and not matching_statuses:
-              raise SystemExit(
-                  f"CI gate verification failed: no '{gate_name}' check-run or commit status found on commit {sha}. "
-                  "Wait for CI to complete on the tagged commit before releasing (or pass require_ci_gate: false for explicit opt-out)."
+          def run_order_key(cr: dict) -> tuple[str, str, int]:
+              return (
+                  cr.get("completed_at") or "",
+                  cr.get("started_at") or "",
+                  int(cr.get("id") or 0),
               )
 
-          if matching_runs:
-              incomplete = [cr for cr in matching_runs if cr.get("status") != "completed"]
+          def verify_check_run_group(name: str, runs: list[dict]) -> tuple[dict | None, str | None]:
+              if not runs:
+                  return None, f"missing required GitHub Actions check-run '{name}'"
+              incomplete = [cr for cr in runs if cr.get("status") != "completed"]
               if incomplete:
                   summary = ", ".join(f"id={cr.get('id')} status={cr.get('status')}" for cr in incomplete)
-                  raise SystemExit(
-                      f"CI gate verification failed: '{gate_name}' has incomplete check-run(s) on {sha} ({summary}). "
-                      "Wait for CI to complete and re-run this release workflow."
-                  )
-              # Deterministic rerun & overlap rule:
-              # 1. Select the latest completed run by (completed_at, started_at, id).
-              # 2. Require latest.conclusion == 'success'.
-              # 3. Any earlier non-passing run whose execution interval [started_at, completed_at]
-              #    overlaps latest's interval (completed_at >= latest.started_at, or missing timestamps)
-              #    fails closed; strictly sequential retries (earlier.completed_at < latest.started_at) pass.
-              matching_runs.sort(
-                  key=lambda cr: (
-                      cr.get("completed_at") or "",
-                      cr.get("started_at") or "",
-                      int(cr.get("id") or 0),
-                  )
-              )
-              latest = matching_runs[-1]
+                  return None, f"'{name}' has incomplete check-run(s) ({summary})"
+              ordered = sorted(runs, key=run_order_key)
+              latest = ordered[-1]
               if latest.get("conclusion") != "success":
-                  raise SystemExit(
-                      f"CI gate verification failed: latest '{gate_name}' check-run on {sha} "
-                      f"(id={latest.get('id')}, completed_at={latest.get('completed_at')}) "
-                      f"has conclusion={latest.get('conclusion')!r}, expected 'success'."
+                  return None, (
+                      f"latest '{name}' check-run (id={latest.get('id')}, completed_at={latest.get('completed_at')}) "
+                      f"has conclusion={latest.get('conclusion')!r}, expected 'success'"
                   )
               latest_started = latest.get("started_at") or ""
-              latest_completed = latest.get("completed_at") or ""
               overlapping_failures = [
-                  cr for cr in matching_runs[:-1]
+                  cr for cr in ordered[:-1]
                   if cr.get("conclusion") != "success"
                   and (
                       not latest_started
@@ -261,22 +613,142 @@ jobs:
                       f"id={cr.get('id')} conclusion={cr.get('conclusion')} completed_at={cr.get('completed_at')}"
                       for cr in overlapping_failures
                   )
-                  raise SystemExit(
-                      f"CI gate verification failed: non-passing '{gate_name}' check-run(s) overlapped "
-                      f"latest passing run (started_at={latest_started}) on {sha}: {summary}."
+                  return None, (
+                      f"non-passing '{name}' check-run(s) overlapped latest passing run "
+                      f"(started_at={latest_started}): {summary}"
                   )
-              print(
-                  f"Verified '{gate_name}' check-run on {sha}: "
-                  f"id={latest.get('id')} conclusion=success completed_at={latest_completed}"
+              return latest, None
+
+          check_runs_url = f"{api_base}/repos/{repo}/commits/{sha}/check-runs?filter=all&per_page=100"
+          raw_check_runs = fetch_paginated(check_runs_url, "check_runs")
+
+          # Group GitHub Actions CI check-runs by check_suite.id so release authorization binds
+          # all required checks to one coherent CI workflow execution (supporting partial reruns
+          # within the same check suite while rejecting cross-suite mixes and newer skipped runs).
+          suites: dict[int, dict[str, list[dict]]] = {}
+          missing_suite_ids: list[str] = []
+          for cr in raw_check_runs:
+              if not (
+                  isinstance(cr, dict)
+                  and cr.get("head_sha") == sha
+                  and (cr.get("app") or {}).get("slug") == "github-actions"
+                  and isinstance(cr.get("name"), str)
+                  and cr["name"] in ci_relevant_names
+              ):
+                  continue
+              cs_id = (cr.get("check_suite") or {}).get("id")
+              if type(cs_id) is not int or cs_id <= 0:
+                  missing_suite_ids.append(f"name={cr['name']!r} id={cr.get('id')}")
+                  continue
+              suites.setdefault(cs_id, {}).setdefault(cr["name"], []).append(cr)
+
+          failures: list[str] = []
+          verified: list[str] = []
+          if missing_suite_ids:
+              failures.append(
+                  "CI check-run(s) missing valid check_suite.id: " + ", ".join(missing_suite_ids)
               )
 
+          # Reject any incomplete CI check-run across all CI check suites on this commit.
+          for cs_id, by_name in sorted(suites.items()):
+              for cname, runs in sorted(by_name.items()):
+                  for cr in runs:
+                      if cr.get("status") != "completed":
+                          failures.append(
+                              f"suite {cs_id}: '{cname}' has incomplete check-run "
+                              f"id={cr.get('id')} status={cr.get('status')}"
+                          )
+
+          if not suites:
+              failures.append(f"no GitHub Actions CI check suites found on commit {sha}")
+          else:
+              def suite_window(by_name: dict[str, list[dict]]) -> tuple[str, str, int]:
+                  all_runs = [cr for runs in by_name.values() for cr in runs]
+                  latest_cr = max(all_runs, key=run_order_key)
+                  starts = [cr.get("started_at") or "" for cr in all_runs if cr.get("started_at")]
+                  earliest_start = min(starts) if starts else ""
+                  return (latest_cr.get("completed_at") or "", earliest_start, int(latest_cr.get("id") or 0))
+
+              def suite_rank(item: tuple[int, dict[str, list[dict]]]) -> tuple[str, str, int, int]:
+                  cs_id, by_name = item
+                  comp, start, max_id = suite_window(by_name)
+                  return (comp, start, max_id, cs_id)
+
+              ordered_suites = sorted(suites.items(), key=suite_rank)
+              latest_suite_id, latest_by_name = ordered_suites[-1]
+              _, latest_suite_start, _ = suite_window(latest_by_name)
+
+              # Verify every required check passed cleanly inside the latest coherent check suite.
+              latest_ok_runs: dict[str, dict] = {}
+              for req_name in required_checks:
+                  ok_run, err_msg = verify_check_run_group(req_name, latest_by_name.get(req_name, []))
+                  if err_msg:
+                      failures.append(f"suite {latest_suite_id}: {err_msg}")
+                  elif ok_run is not None:
+                      latest_ok_runs[req_name] = ok_run
+                      verified.append(
+                          f"'{req_name}' (suite={latest_suite_id}, id={ok_run.get('id')}, "
+                          f"completed_at={ok_run.get('completed_at')})"
+                      )
+
+              # Reject any unexpanded '{prefix} / native' placeholder inside the latest suite that is
+              # newer than or overlaps the passing expanded native runs.
+              expanded_native_starts = [
+                  latest_ok_runs[n].get("started_at") or ""
+                  for n in required_checks
+                  if n.startswith(f"{prefix} / native (") and n in latest_ok_runs
+              ]
+              min_native_start = min(expanded_native_starts) if expanded_native_starts else ""
+              for cr in latest_by_name.get(unexpanded_native, []):
+                  if cr.get("conclusion") != "success" and (
+                      not min_native_start
+                      or not (cr.get("completed_at") or "")
+                      or (cr.get("completed_at") or "") >= min_native_start
+                  ):
+                      failures.append(
+                          f"suite {latest_suite_id}: unexpanded '{unexpanded_native}' check-run "
+                          f"(id={cr.get('id')}, conclusion={cr.get('conclusion')!r}, "
+                          f"completed_at={cr.get('completed_at')}) is newer than or overlaps native checks"
+                      )
+
+              # Reject any earlier CI suite whose execution window overlaps the latest suite
+              # (strictly sequential retries with earlier.completed_at < latest.started_at pass).
+              for earlier_id, earlier_by_name in ordered_suites[:-1]:
+                  earlier_comp, _, _ = suite_window(earlier_by_name)
+                  if not latest_suite_start or not earlier_comp or earlier_comp >= latest_suite_start:
+                      earlier_runs = [cr for runs in earlier_by_name.values() for cr in runs]
+                      summary = ", ".join(
+                          f"{cr.get('name')}={cr.get('conclusion')!r}" for cr in earlier_runs[:4]
+                      )
+                      failures.append(
+                          f"earlier CI suite {earlier_id} (completed_at={earlier_comp}) overlapped "
+                          f"latest suite {latest_suite_id} (started_at={latest_suite_start}): {summary}"
+                      )
+
+          statuses_url = f"{api_base}/repos/{repo}/commits/{sha}/status?per_page=100"
+          raw_statuses = fetch_paginated(statuses_url, "statuses")
+          matching_statuses = [
+              st for st in raw_statuses
+              if isinstance(st, dict) and st.get("context") == gate_name
+          ]
           if matching_statuses:
               non_success = [st for st in matching_statuses if st.get("state") != "success"]
               if non_success:
                   summary = ", ".join(f"state={st.get('state')!r}" for st in non_success)
-                  raise SystemExit(
-                      f"CI gate verification failed: commit status '{gate_name}' on {sha} is not 'success' ({summary})."
-                  )
+                  failures.append(f"commit status '{gate_name}' is not 'success' ({summary})")
+
+          if failures:
+              details = "\n  - ".join(failures)
+              raise SystemExit(
+                  f"CI gate verification failed on tagged commit {sha}:\n  - {details}\n"
+                  "A release tag requires one coherent passing full CI suite (including native and "
+                  "linux-quality jobs; docs-only fast-path CI cannot authorize a release). Run full CI "
+                  "on this commit (e.g. via workflow_dispatch) and re-run this release workflow, or pass "
+                  "require_ci_gate: false for an explicit opt-out."
+              )
+
+          print(f"Verified coherent full CI suite on {sha}: " + "; ".join(verified))
+          if matching_statuses:
               print(f"Verified '{gate_name}' commit status on {sha}: state=success")
           PY
 
@@ -368,8 +840,8 @@ jobs:
               out.write(f"notes_sha256={notes_sha}\n")
           PY
 
-      - name: Set up V for consumer smoke test
-        if: inputs.run_consumer_smoke
+      - name: Set up V for consumer smoke test and DRIFT evidence
+        if: inputs.run_consumer_smoke || (inputs.attach_drift_evidence && hashFiles('.drift/config.toml') != '' && hashFiles('tools/drift/cli-version') != '')
         uses: vlang/setup-v@663cc08827d1fc0532ee755b4dedbb183c11d06a
         with:
           version-file: .v-version
@@ -381,6 +853,7 @@ jobs:
           PKG_NAME: ${{ steps.package.outputs.pkg_name }}
           VERSION: ${{ steps.tag.outputs.version }}
           TARBALL_NAME: ${{ steps.package.outputs.tarball_name }}
+          V_DEPS: ${{ steps.ci-meta.outputs.v_deps }}
         run: |
           SMOKE_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/v-release-smoke.XXXXXX")
           trap 'rm -rf -- "$SMOKE_DIR"' EXIT
@@ -389,7 +862,6 @@ jobs:
           from __future__ import annotations
 
           import hashlib
-          import json
           import os
           from pathlib import Path, PurePosixPath
           import re
@@ -563,191 +1035,10 @@ jobs:
                   raise SystemExit(f"Packaged C header differs from repository file: {rel}")
           print(f"Verified packaged C headers ({len(expected_headers)}): {expected_headers}")
 
-          # 6. Parse v_deps from .github/workflows/ci.yml using structured YAML parsing.
-          def load_yaml_doc(ci_path: Path) -> dict | None:
-              text = ci_path.read_text(encoding="utf-8")
-              try:
-                  import yaml  # type: ignore[import-not-found]
-                  doc = yaml.safe_load(text)
-                  return doc if isinstance(doc, dict) else {}
-              except ModuleNotFoundError:
-                  pass
-              for py_bin in ("/usr/bin/python3", shutil.which("python3") or ""):
-                  if not py_bin or not Path(py_bin).is_file():
-                      continue
-                  probe = subprocess.run(
-                      [
-                          py_bin, "-c",
-                          "import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))",
-                      ],
-                      input=text,
-                      text=True,
-                      capture_output=True,
-                  )
-                  if probe.returncode == 0 and probe.stdout.strip():
-                      doc = json.loads(probe.stdout)
-                      return doc if isinstance(doc, dict) else {}
-              return None
-
-          def strip_yaml_comment(text: str) -> str:
-              in_single = False
-              in_double = False
-              i = 0
-              while i < len(text):
-                  ch = text[i]
-                  if ch == "'" and not in_double:
-                      if in_single and i + 1 < len(text) and text[i + 1] == "'":
-                          i += 2
-                          continue
-                      in_single = not in_single
-                  elif ch == '"' and not in_single:
-                      if in_double and i > 0 and text[i - 1] == "\\":
-                          i += 1
-                          continue
-                      in_double = not in_double
-                  elif ch == "#" and not in_single and not in_double and (i == 0 or text[i - 1].isspace()):
-                      return text[:i].rstrip()
-                  i += 1
-              return text.rstrip()
-
-          def extract_v_deps_from_yaml_doc(doc: dict, ci_path: Path) -> str:
-              jobs = doc.get("jobs")
-              if not isinstance(jobs, dict):
-                  return ""
-              matches: list[str] = []
-              for job in jobs.values():
-                  if not isinstance(job, dict):
-                      continue
-                  uses = job.get("uses")
-                  if not isinstance(uses, str) or "v-library-ci.yml@" not in uses:
-                      continue
-                  with_block = job.get("with")
-                  if isinstance(with_block, dict) and "v_deps" in with_block:
-                      val = with_block["v_deps"]
-                      if val is None:
-                          matches.append("")
-                      elif isinstance(val, str):
-                          matches.append("".join(val.split()))
-                      else:
-                          raise SystemExit(f"Unsupported non-string v_deps value in {ci_path}: {val!r}")
-              if len(matches) > 1:
-                  raise SystemExit(f"Expected at most one reusable CI job with v_deps in {ci_path}, found {len(matches)}")
-              return matches[0] if matches else ""
-
-          def extract_v_deps_fallback(ci_path: Path) -> str:
-              # Job-scoped fallback when PyYAML is unavailable: scans only inside the
-              # reusable v-library-ci.yml job's with: mapping and fails closed on unknown forms.
-              lines = ci_path.read_text(encoding="utf-8").splitlines()
-              jobs_indent: int | None = None
-              in_reusable_job = False
-              job_indent: int | None = None
-              in_with = False
-              with_indent: int | None = None
-              found: list[str] = []
-              i = 0
-              while i < len(lines):
-                  raw = lines[i]
-                  stripped = raw.strip()
-                  if not stripped or stripped.startswith("#"):
-                      i += 1
-                      continue
-                  indent = len(raw) - len(raw.lstrip(" \t"))
-                  if jobs_indent is None:
-                      if re.fullmatch(r"['\"]?jobs['\"]?\s*:", strip_yaml_comment(stripped)):
-                          jobs_indent = indent
-                      i += 1
-                      continue
-                  if indent <= jobs_indent:
-                      break
-                  if job_indent is None or indent <= job_indent:
-                      job_indent = indent
-                      in_reusable_job = False
-                      in_with = False
-                      with_indent = None
-                      i += 1
-                      continue
-                  cleaned = strip_yaml_comment(stripped)
-                  if re.match(r"^['\"]?uses['\"]?\s*:\s*.*v-library-ci\.yml@", cleaned):
-                      in_reusable_job = True
-                      i += 1
-                      continue
-                  if not in_reusable_job:
-                      i += 1
-                      continue
-                  if not in_with:
-                      m_with = re.match(r"^['\"]?with['\"]?\s*:(.*)$", cleaned)
-                      if m_with:
-                          rest = m_with.group(1).strip()
-                          if rest.startswith("{"):
-                              m_inline = re.search(r"['\"]?v_deps['\"]?\s*:\s*(['\"])(.*?)\1", rest)
-                              if m_inline:
-                                  found.append("".join(m_inline.group(2).split()))
-                              elif "v_deps" in rest:
-                                  raise SystemExit(
-                                      f"Cannot parse inline flow v_deps in {ci_path} without PyYAML; "
-                                      "install python3-yaml or use a block mapping."
-                                  )
-                          else:
-                              in_with = True
-                              with_indent = indent
-                      i += 1
-                      continue
-                  if with_indent is not None and indent <= with_indent:
-                      in_with = False
-                      with_indent = None
-                      continue
-                  m_key = re.match(r"^['\"]?v_deps['\"]?\s*:(.*)$", cleaned)
-                  if not m_key:
-                      i += 1
-                      continue
-                  raw_val = m_key.group(1).strip()
-                  if raw_val in ("|", "|-", "|+", ">", ">-", ">+"):
-                      block: list[str] = []
-                      i += 1
-                      while i < len(lines):
-                          line = lines[i]
-                          if not line.strip():
-                              i += 1
-                              continue
-                          if len(line) - len(line.lstrip(" \t")) <= indent:
-                              break
-                          block.append(line.strip())
-                          i += 1
-                      found.append("".join(block))
-                      continue
-                  parts = [raw_val] if raw_val else []
-                  i += 1
-                  while i < len(lines):
-                      line = lines[i]
-                      if not line.strip() or line.lstrip().startswith("#"):
-                          i += 1
-                          continue
-                      if len(line) - len(line.lstrip(" \t")) <= indent:
-                          break
-                      parts.append(strip_yaml_comment(line.strip()).strip())
-                      i += 1
-                  joined = " ".join(parts).strip()
-                  if len(joined) >= 2 and joined[0] == joined[-1] and joined[0] in ("'", '"'):
-                      quote = joined[0]
-                      joined = joined[1:-1]
-                      if quote == "'":
-                          joined = joined.replace("''", "'")
-                  found.append("".join(joined.split()))
-              if len(found) > 1:
-                  raise SystemExit(f"Expected at most one v_deps entry in {ci_path}, found {len(found)}")
-              return found[0] if found else ""
-
-          def extract_v_deps(ci_path: Path) -> str:
-              if not ci_path.is_file():
-                  return ""
-              doc = load_yaml_doc(ci_path)
-              if doc is not None:
-                  return extract_v_deps_from_yaml_doc(doc, ci_path)
-              return extract_v_deps_fallback(ci_path)
-
+          # 6. Install resolved v_deps into isolated VMODULES directory.
           vmodules_dir = smoke_dir / "vmodules"
           vmodules_dir.mkdir(mode=0o700)
-          v_deps_raw = extract_v_deps(repo_dir / ".github/workflows/ci.yml")
+          v_deps_raw = os.environ.get("V_DEPS", "").strip()
           if v_deps_raw:
               dep_re = re.compile(
                   r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_./+-]+):([A-Za-z_][A-Za-z0-9_]*)"
@@ -830,13 +1121,566 @@ jobs:
           print("Consumer smoke test (-gc none -cc gcc) passed")
           PY
 
-      - name: Verify packaged artifacts unchanged after smoke test
+      - name: Read pinned DRIFT CLI version
+        id: drift-version
+        if: inputs.attach_drift_evidence && hashFiles('.drift/config.toml') != '' && hashFiles('tools/drift/cli-version') != ''
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+
+          version = Path("tools/drift/cli-version").read_text(encoding="utf-8").strip()
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("tools/drift/cli-version must contain a version in X.Y.Z format")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as output:
+              output.write(f"version={version}\n")
+          PY
+
+      - name: Cache pinned DRIFT CLI archive
+        id: drift-cache
+        if: steps.drift-version.outputs.version != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/drift-release-archive/${{ steps.drift-version.outputs.version }}
+          key: drift-release-archive-linux-x64-${{ steps.drift-version.outputs.version }}
+
+      - name: Run read-only DRIFT gate and generate verified evidence
+        id: drift
+        if: inputs.attach_drift_evidence
+        shell: bash
+        env:
+          DRIFT_VER: ${{ steps.drift-version.outputs.version }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+          COMMIT_SHA: ${{ steps.tag.outputs.commit_sha }}
+          PKG_NAME: ${{ steps.package.outputs.pkg_name }}
+          TARBALL_NAME: ${{ steps.package.outputs.tarball_name }}
+          TARBALL_SHA256: ${{ steps.package.outputs.tarball_sha256 }}
+          V_DEPS: ${{ steps.ci-meta.outputs.v_deps }}
+        run: |
+          if [[ -z "$DRIFT_VER" ]]; then
+            echo "attach_drift_evidence=true, but .drift/config.toml or tools/drift/cli-version is absent; skipping DRIFT evidence attachment."
+            {
+              printf 'evidence_name=\n'
+              printf 'evidence_sha256=\n'
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DRIFT_WORK=$(mktemp -d "${RUNNER_TEMP:-/tmp}/v-release-drift.XXXXXX")
+          trap 'rm -rf -- "$DRIFT_WORK"' EXIT
+
+          # Always fetch fresh SHA256SUMS and verify the archive SHA-256 on both cache hits and misses.
+          cache_dir="$HOME/.cache/drift-release-archive/$DRIFT_VER"
+          bundle="drift-${DRIFT_VER}-linux-x64"
+          archive="${bundle}.tar.gz"
+          release="https://github.com/rad-ox/drift/releases/download/v${DRIFT_VER}"
+          mkdir -p -- "$cache_dir"
+          curl -fsSL -o "$DRIFT_WORK/SHA256SUMS" "$release/SHA256SUMS"
+          if [[ ! -f "$cache_dir/$archive" ]]; then
+            curl -fsSL -o "$DRIFT_WORK/$archive" "$release/$archive"
+            (cd "$DRIFT_WORK" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
+            cp -- "$DRIFT_WORK/$archive" "$cache_dir/$archive"
+          else
+            cp -- "$cache_dir/$archive" "$DRIFT_WORK/$archive"
+            (cd "$DRIFT_WORK" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
+          fi
+          mkdir -p -- "$DRIFT_WORK/cli"
+          tar -xzf "$DRIFT_WORK/$archive" -C "$DRIFT_WORK/cli"
+          drift_bin="$DRIFT_WORK/cli/$bundle/bin/drift"
+
+          python3 -I - "$drift_bin" "$DRIFT_WORK" <<'PY'
+          from __future__ import annotations
+
+          import hashlib
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          import re
+          import shlex
+          import shutil
+          import subprocess
+          import sys
+          import tarfile
+
+          drift_bin = Path(sys.argv[1]).resolve()
+          work_dir = Path(sys.argv[2]).resolve()
+          repo_dir = Path.cwd().resolve()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION"]
+          commit_sha = os.environ["COMMIT_SHA"]
+          pkg_name = os.environ["PKG_NAME"]
+          tarball_name = os.environ["TARBALL_NAME"]
+          tarball_sha256 = os.environ["TARBALL_SHA256"]
+          drift_ver = os.environ["DRIFT_VER"]
+          v_deps_raw = os.environ.get("V_DEPS", "").strip()
+          evidence_name = "drift-gate-evidence.json"
+
+          if work_dir == repo_dir or repo_dir in work_dir.parents:
+              raise SystemExit(f"DRIFT scratch directory must be outside repository: {work_dir}")
+          if not drift_bin.is_file():
+              raise SystemExit(f"Pinned DRIFT binary not found: {drift_bin}")
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def assert_clean_tagged_checkout(stage: str) -> None:
+              head = subprocess.run(
+                  ["git", "-C", str(repo_dir), "rev-parse", "--verify", "HEAD"],
+                  text=True, capture_output=True, check=True,
+              ).stdout.strip()
+              if head != commit_sha:
+                  raise SystemExit(f"[{stage}] Repository HEAD {head} != verified commit {commit_sha}")
+              for diff_args in (["diff", "--quiet", commit_sha], ["diff", "--cached", "--quiet", commit_sha]):
+                  if subprocess.run(["git", "-C", str(repo_dir), *diff_args]).returncode != 0:
+                      raise SystemExit(f"[{stage}] Repository working tree or index differs from verified commit {commit_sha}")
+
+          # 1. Confirm packaged library tarball has valid directory wrapper root, >= 1 payload file,
+          #    and excludes .drift/, .drift-work/, and evidence receipts at every path level.
+          tarball_path = repo_dir / ".build/dist" / tarball_name
+          expected_root = f"{pkg_name}-{version}"
+          payload_file_count = 0
+          with tarfile.open(tarball_path, mode="r:gz") as tf:
+              members = tf.getmembers()
+              if not members:
+                  raise SystemExit(f"Packaged release tarball {tarball_name} is empty")
+              for member in members:
+                  if not (member.isfile() or member.isdir()):
+                      raise SystemExit(
+                          f"Unsupported tar member type in {tarball_name}: {member.name!r} (type={member.type!r})"
+                      )
+                  raw_name = member.name.rstrip("/")
+                  if not raw_name or raw_name.startswith("/"):
+                      raise SystemExit(f"Unsafe absolute or empty tar member path in {tarball_name}: {member.name!r}")
+                  posix_path = PurePosixPath(raw_name)
+                  if ".." in posix_path.parts or any(part == "" for part in posix_path.parts):
+                      raise SystemExit(f"Unsafe tar member path traversal in {tarball_name}: {member.name!r}")
+                  if posix_path.parts[0] != expected_root:
+                      raise SystemExit(
+                          f"Tar member {member.name!r} outside expected top-level directory {expected_root!r}"
+                      )
+                  if len(posix_path.parts) == 1 and not member.isdir():
+                      raise SystemExit(
+                          f"Tarball top-level entry {member.name!r} must be a directory wrapper, not a regular file"
+                      )
+                  if len(posix_path.parts) >= 2 and member.isfile():
+                      payload_file_count += 1
+                  if any(p in (".drift", ".drift-work", evidence_name) for p in posix_path.parts):
+                      raise SystemExit(
+                          f"Packaged release tarball {tarball_name} must exclude DRIFT files; found {member.name!r}"
+                      )
+          if payload_file_count == 0:
+              raise SystemExit(f"Packaged release tarball {tarball_name} contains no payload files under {expected_root}/")
+
+          # 2. Verify exact DRIFT CLI version token and V toolchain version.
+          reported_drift = subprocess.run(
+              [str(drift_bin), "--version"], text=True, capture_output=True, check=True
+          ).stdout.strip()
+          drift_tokens = reported_drift.split()
+          if len(drift_tokens) < 2 or drift_tokens[0] != "drift" or drift_tokens[1] != drift_ver:
+              raise SystemExit(
+                  f"Reported DRIFT CLI version {reported_drift!r} does not match tools/drift/cli-version {drift_ver!r}"
+              )
+          v_bin = shutil.which("v")
+          if not v_bin:
+              raise SystemExit("DRIFT gate evidence requires 'v' on PATH")
+          expected_v = (repo_dir / ".v-version").read_text(encoding="utf-8").strip()
+          v_out = subprocess.run([v_bin, "version"], text=True, capture_output=True, check=True).stdout.strip()
+          v_tokens = v_out.split()
+          if len(v_tokens) < 2 or v_tokens[0] != "V" or v_tokens[1] != expected_v:
+              raise SystemExit(f"Reported V version {v_out!r} does not match .v-version {expected_v!r}")
+          v_commit_file = repo_dir / "tools/v-commit"
+          if len(v_tokens) >= 3 and v_commit_file.is_file():
+              pinned_commit = v_commit_file.read_text(encoding="utf-8").strip()
+              if not pinned_commit.startswith(v_tokens[2]):
+                  raise SystemExit(
+                      f"Reported V commit {v_tokens[2]!r} does not match tools/v-commit {pinned_commit!r}"
+                  )
+
+          # 3. Require clean tracked checkout matching verified commit_sha before running gate.
+          assert_clean_tagged_checkout("pre-drift-gate")
+
+          # 4. Prepare isolated HOME/.vmodules with pinned v_deps (no tokens exposed to V tests).
+          iso_home = work_dir / "home"
+          iso_vmodules = iso_home / ".vmodules"
+          iso_vmodules.mkdir(parents=True, mode=0o700)
+          drift_state_dir = work_dir / "drift-state"
+          drift_state_dir.mkdir(parents=True, mode=0o700)
+          if v_deps_raw:
+              dep_re = re.compile(
+                  r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_./+-]+):([A-Za-z_][A-Za-z0-9_]*)"
+              )
+              seen_mods: set[str] = {pkg_name.lower()}
+              for idx, item in enumerate(v_deps_raw.split(","), start=1):
+                  match = dep_re.fullmatch(item)
+                  if match is None:
+                      raise SystemExit(f"Invalid v_deps entry at position {idx}: {item!r}")
+                  dep_repo, ref, mod = match.groups()
+                  if mod.lower() in seen_mods:
+                      raise SystemExit(f"Duplicate or self-colliding V module name in v_deps: {mod!r}")
+                  seen_mods.add(mod.lower())
+                  target = iso_vmodules / mod
+                  url = f"https://github.com/{dep_repo}.git"
+                  is_sha = re.fullmatch(r"[0-9a-fA-F]{40}", ref) is not None
+                  clone = subprocess.run(
+                      ["git", "clone", "--depth", "1", "--branch", ref, "--", url, str(target)],
+                      check=not is_sha,
+                  )
+                  if clone.returncode != 0:
+                      if target.exists():
+                          shutil.rmtree(target)
+                      subprocess.run(["git", "init", str(target)], check=True)
+                      git = ["git", "-C", str(target)]
+                      subprocess.run([*git, "remote", "add", "origin", url], check=True)
+                      subprocess.run([*git, "fetch", "--depth", "1", "origin", ref], check=True)
+                      subprocess.run([*git, "checkout", "--detach", "FETCH_HEAD"], check=True)
+
+          run_env = os.environ.copy()
+          run_env["HOME"] = str(iso_home)
+          run_env["XDG_CONFIG_HOME"] = str(iso_home / ".config")
+          run_env["V_C_ERROR_BUG_REPORT_DISABLED"] = "1"
+          for secret_key in ("GH_TOKEN", "GITHUB_TOKEN"):
+              run_env.pop(secret_key, None)
+
+          # 5. Resolve Makefile drift-gate recipe (dry-run only) for repo-specific V flags and bridge requirement.
+          #    Fail closed if a Makefile drift-gate target exists but cannot be resolved unambiguously.
+          makefile_path = repo_dir / "Makefile"
+          requires_bridge_prov = False
+          v_test_flags = ["-W", "-gc", "none"]
+          if makefile_path.is_file():
+              mk_text = makefile_path.read_text(encoding="utf-8")
+              has_drift_target = bool(re.search(r"^drift-gate:", mk_text, re.M))
+              if has_drift_target:
+                  if re.search(r"^drift-gate:[^\n]*\bbridge-provenance\b", mk_text, re.M):
+                      requires_bridge_prov = True
+                  dry = subprocess.run(
+                      ["make", "-n", "drift-gate", f"DRIFT={drift_bin}", f"V={v_bin}"],
+                      cwd=repo_dir, env=run_env, text=True, capture_output=True,
+                  )
+                  if dry.returncode != 0:
+                      raise SystemExit(
+                          f"Failed to resolve Makefile drift-gate recipe via 'make -n' (exit {dry.returncode}): "
+                          f"{(dry.stderr or dry.stdout).strip()}"
+                      )
+                  joined_dry = re.sub(r"\\\r?\n[ \t]*", " ", dry.stdout)
+                  matched_flag_lists: list[list[str]] = []
+                  for line in joined_dry.splitlines():
+                      if v_bin not in line or "tools/drift/tests" not in line:
+                          continue
+                      try:
+                          toks = shlex.split(line)
+                      except ValueError as err:
+                          raise SystemExit(
+                              f"Could not parse V test command in Makefile drift-gate recipe: {err}"
+                          ) from err
+                      v_idx = next((i for i, t in enumerate(toks) if t == v_bin), None)
+                      if v_idx is None:
+                          continue
+                      t_idx = next(
+                          (
+                              i for i in range(v_idx + 1, len(toks) - 1)
+                              if toks[i] == "test" and toks[i + 1] == "tools/drift/tests"
+                          ),
+                          None,
+                      )
+                      if t_idx is None:
+                          raise SystemExit(
+                              f"Malformed V test invocation in Makefile drift-gate recipe: {line!r}"
+                          )
+                      raw_flags = toks[v_idx + 1 : t_idx]
+                      parsed_flags: list[str] = []
+                      fi = 0
+                      while fi < len(raw_flags):
+                          flag = raw_flags[fi]
+                          if flag in ("-W", "-nocache", "-no-skip-unused"):
+                              parsed_flags.append(flag)
+                              fi += 1
+                          elif flag in ("-gc", "-cc", "-cflags", "-d") and fi + 1 < len(raw_flags):
+                              parsed_flags.extend([flag, raw_flags[fi + 1]])
+                              fi += 2
+                          else:
+                              raise SystemExit(
+                                  f"Unsupported V flag in Makefile drift-gate recipe: {raw_flags!r}"
+                              )
+                      if not parsed_flags:
+                          raise SystemExit("Empty V compiler flags in Makefile drift-gate recipe")
+                      matched_flag_lists.append(parsed_flags)
+                  if len(matched_flag_lists) != 1:
+                      raise SystemExit(
+                          f"Expected exactly 1 V 'test tools/drift/tests' invocation in 'make -n drift-gate' "
+                          f"output, found {len(matched_flag_lists)}"
+                      )
+                  v_test_flags = matched_flag_lists[0]
+
+          # 6. Verify bridge provenance and DRIFT schema (strictly read-only; never calls drift approve).
+          prov_path = repo_dir / "tools/drift/bridges/drift_v/PROVENANCE.sha256"
+          bridge_prov_sha: str | None = None
+          if prov_path.is_file():
+              subprocess.run(
+                  ["sha256sum", "--strict", "-c", str(prov_path)],
+                  cwd=repo_dir, env=run_env, check=True,
+              )
+              bridge_prov_sha = sha256_file(prov_path)
+          elif requires_bridge_prov:
+              raise SystemExit("Makefile drift-gate requires bridge-provenance, but PROVENANCE.sha256 is missing")
+
+          subprocess.run(
+              [str(drift_bin), "check", ".drift", "--state-dir", str(drift_state_dir)],
+              cwd=repo_dir, env=run_env, check=True,
+          )
+
+          # 7. Probe Enterprise mutants capability explicitly (fail closed on unexpected probe error).
+          mutants_probe = subprocess.run(
+              [str(drift_bin), "mutants", "--help"],
+              cwd=repo_dir, env=run_env, text=True, capture_output=True,
+          )
+          probe_out = (mutants_probe.stdout + "\n" + mutants_probe.stderr).strip()
+          if mutants_probe.returncode == 0:
+              has_mutants = True
+          elif "requires DRIFT Enterprise" in probe_out:
+              has_mutants = False
+          else:
+              raise SystemExit(
+                  f"Unexpected error probing DRIFT mutants capability (exit {mutants_probe.returncode}): {probe_out}"
+              )
+
+          build_dir = repo_dir / ".build"
+          try:
+              # Execute steps explicitly in both OSS and Enterprise modes using the resolved
+              # repo V flags and isolated --state-dir so neither mode writes untracked state
+              # under .drift-work/ inside the repository checkout.
+              gate_mode = "enterprise-mutation-gate" if has_mutants else "oss-contract-gate"
+              for sub in ("resolved", "events", "mut-events"):
+                  target_sub = build_dir / sub
+                  if target_sub.exists():
+                      shutil.rmtree(target_sub)
+                  target_sub.mkdir(parents=True)
+              vmod_shim = build_dir / "vmodules"
+              vmod_shim.mkdir(parents=True, exist_ok=True)
+              shim_link = vmod_shim / pkg_name
+              if shim_link.is_symlink() or shim_link.is_file():
+                  shim_link.unlink()
+              elif shim_link.exists():
+                  shutil.rmtree(shim_link)
+              shim_link.symlink_to(repo_dir)
+              subprocess.run(
+                  [str(drift_bin), "show", ".drift/contracts", "--as", "json", "--out", ".build/resolved"],
+                  cwd=repo_dir, env=run_env, check=True, stdout=subprocess.DEVNULL,
+              )
+              v_env = dict(run_env)
+              v_env["VJOBS"] = "1"
+              v_env["VMODULES"] = os.pathsep.join([
+                  str(vmod_shim),
+                  str(iso_vmodules),
+                  str(repo_dir / "tools/drift/bridges"),
+              ])
+              v_env["DRIFT_CLI"] = str(drift_bin)
+              v_env["DRIFT_RESOLVED"] = ".build/resolved"
+              v_env["DRIFT_EVENTS"] = ".build/events"
+              if has_mutants:
+                  subprocess.run(
+                      [str(drift_bin), "mutants", ".drift/contracts", "--out", ".build/mutants.json"],
+                      cwd=repo_dir, env=run_env, check=True, stdout=subprocess.DEVNULL,
+                  )
+                  v_env["DRIFT_MUTANTS"] = ".build/mutants.json"
+                  v_env["DRIFT_MUTATION_EVENTS"] = ".build/mut-events"
+              subprocess.run(
+                  [v_bin, *v_test_flags, "test", "tools/drift/tests"],
+                  cwd=repo_dir, env=v_env, check=True,
+              )
+              gate_cmd = [
+                  str(drift_bin), "gate", ".drift/contracts",
+                  "--state-dir", str(drift_state_dir),
+                  "--events", ".build/events",
+              ]
+              if has_mutants:
+                  gate_cmd.extend(["--mutants", ".build/mutants.json", "--mutation-events", ".build/mut-events"])
+              gate_cmd.append("--json")
+              gate_proc = subprocess.run(
+                  gate_cmd, cwd=repo_dir, env=run_env, text=True, capture_output=True, check=True,
+              )
+
+              gate_doc = json.loads(gate_proc.stdout)
+              if not isinstance(gate_doc, dict) or gate_doc.get("ok") is not True:
+                  raise SystemExit(f"DRIFT gate did not report ok=true: {gate_doc!r}")
+              raw_contracts = gate_doc.get("contracts")
+              if not isinstance(raw_contracts, list) or not raw_contracts:
+                  raise SystemExit("DRIFT gate returned no contracts")
+
+              contract_files = [
+                  {
+                      "path": p.relative_to(repo_dir).as_posix(),
+                      "sha256": sha256_file(p),
+                  }
+                  for p in sorted((repo_dir / ".drift/contracts").glob("*.toml"))
+              ]
+              if not contract_files:
+                  raise SystemExit("No .drift/contracts/*.toml files found")
+              if len(raw_contracts) != len(contract_files):
+                  raise SystemExit(
+                      f"DRIFT gate contract count ({len(raw_contracts)}) does not match "
+                      f".drift/contracts/*.toml count ({len(contract_files)})"
+                  )
+
+              contracts_summary = []
+              seen_contracts: set[str] = set()
+              for c in sorted(raw_contracts, key=lambda item: str(item.get("contract", ""))):
+                  if not isinstance(c, dict):
+                      raise SystemExit(f"Malformed DRIFT contract entry: {c!r}")
+                  cname = c.get("contract")
+                  if not isinstance(cname, str) or not cname or cname in seen_contracts:
+                      raise SystemExit(f"Invalid or duplicate DRIFT contract id: {cname!r}")
+                  seen_contracts.add(cname)
+                  if c.get("ok") is not True or c.get("approval") != "current" or c.get("config") != "current":
+                      raise SystemExit(
+                          f"DRIFT contract {cname!r} not current/passing: "
+                          f"ok={c.get('ok')} approval={c.get('approval')!r} config={c.get('config')!r}"
+                      )
+                  findings = c.get("findings")
+                  if not isinstance(findings, list) or findings:
+                      raise SystemExit(f"DRIFT contract {cname!r} has invalid/non-empty findings: {findings!r}")
+                  events_n = c.get("events")
+                  if type(events_n) is not int or events_n <= 0:
+                      raise SystemExit(f"DRIFT contract {cname!r} reported no proof events: {events_n!r}")
+                  results = c.get("results")
+                  if not isinstance(results, list) or not results:
+                      raise SystemExit(f"DRIFT contract {cname!r} reported no case results")
+                  verified_cases = sum(
+                      1 for r in results if isinstance(r, dict) and r.get("state") == "verified"
+                  )
+                  if verified_cases != len(results):
+                      raise SystemExit(
+                          f"DRIFT contract {cname!r} has unverified cases ({verified_cases}/{len(results)})"
+                      )
+                  digest_val = c.get("digest")
+                  ref_val = c.get("ref")
+                  if not isinstance(digest_val, str) or not digest_val or not isinstance(ref_val, str) or not ref_val:
+                      raise SystemExit(f"DRIFT contract {cname!r} missing digest or ref")
+                  mut_summary = None
+                  if has_mutants:
+                      muts = c.get("mutations")
+                      if not isinstance(muts, dict) or muts.get("ok") is not True:
+                          raise SystemExit(f"DRIFT mutation proof failed for {cname!r}: {muts!r}")
+                      manifest_val = muts.get("manifest")
+                      if not isinstance(manifest_val, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", manifest_val):
+                          raise SystemExit(f"DRIFT mutation manifest invalid for {cname!r}: {manifest_val!r}")
+                      mut_contracts = muts.get("contracts")
+                      if not isinstance(mut_contracts, list) or not mut_contracts:
+                          raise SystemExit(f"DRIFT mutation proof for {cname!r} contains no contract records")
+                      matching_mcs = [
+                          mc for mc in mut_contracts
+                          if isinstance(mc, dict) and mc.get("id") == cname
+                      ]
+                      if len(matching_mcs) != 1:
+                          raise SystemExit(
+                              f"DRIFT mutation proof for {cname!r} must have 1 matching contract record, "
+                              f"found {len(matching_mcs)}"
+                          )
+                      mc = matching_mcs[0]
+                      if mc.get("ok") is not True:
+                          raise SystemExit(f"DRIFT mutation contract entry failed for {cname!r}: {mc!r}")
+                      mcases = mc.get("cases")
+                      if not isinstance(mcases, list) or not mcases:
+                          raise SystemExit(f"DRIFT mutation contract entry for {cname!r} has no cases")
+                      killed = survived = missing = inconclusive = 0
+                      for mcase in mcases:
+                          if not isinstance(mcase, dict):
+                              raise SystemExit(f"Malformed DRIFT mutation case for {cname!r}: {mcase!r}")
+                          for field in ("killed", "survived", "missing", "inconclusive"):
+                              if type(mcase.get(field)) is not int or mcase[field] < 0:
+                                  raise SystemExit(f"Invalid mutation counter {field!r} for {cname!r}: {mcase!r}")
+                          killed += mcase["killed"]
+                          survived += mcase["survived"]
+                          missing += mcase["missing"]
+                          inconclusive += mcase["inconclusive"]
+                      if killed <= 0 or survived or missing or inconclusive:
+                          raise SystemExit(
+                              f"DRIFT mutation proof incomplete for {cname!r}: "
+                              f"killed={killed} survived={survived} missing={missing} inconclusive={inconclusive}"
+                          )
+                      mut_summary = {
+                          "manifest": manifest_val,
+                          "ok": True,
+                          "killed": killed,
+                          "survived": survived,
+                          "missing": missing,
+                          "inconclusive": inconclusive,
+                      }
+                  contracts_summary.append({
+                      "approval": c["approval"],
+                      "cases_total": len(results),
+                      "cases_verified": verified_cases,
+                      "config": c["config"],
+                      "contract": cname,
+                      "digest": digest_val,
+                      "events": events_n,
+                      "findings_count": 0,
+                      "mutations": mut_summary,
+                      "ok": True,
+                      "ref": ref_val,
+                  })
+
+              assert_clean_tagged_checkout("post-drift-gate")
+
+              evidence = {
+                  "schema_version": 1,
+                  "repo": repo,
+                  "tag": tag,
+                  "commit_sha": commit_sha,
+                  "tarball": tarball_name,
+                  "tarball_sha256": tarball_sha256,
+                  "drift_cli_version": drift_ver,
+                  "drift_cli_reported": reported_drift,
+                  "gate_mode": gate_mode,
+                  "mutation_proofs_included": has_mutants,
+                  "v_test_flags": v_test_flags,
+                  "gate_passed": True,
+                  "bridge_provenance_sha256": bridge_prov_sha,
+                  "config_sha256": sha256_file(repo_dir / ".drift/config.toml"),
+                  "contract_files": contract_files,
+                  "contracts": contracts_summary,
+              }
+              out_path = repo_dir / ".build/dist" / evidence_name
+              out_path.write_text(
+                  json.dumps(evidence, indent=2, sort_keys=True, ensure_ascii=True) + "\n",
+                  encoding="utf-8",
+                  newline="\n",
+              )
+              evidence_sha = sha256_file(out_path)
+          finally:
+              for cleanup_name in ("resolved", "events", "mut-events", "mutants.json", "vmodules"):
+                  p = build_dir / cleanup_name
+                  if p.is_symlink() or p.is_file():
+                      p.unlink()
+                  elif p.is_dir():
+                      shutil.rmtree(p)
+
+          assert_clean_tagged_checkout("post-drift-cleanup")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as out:
+              out.write(f"evidence_name={evidence_name}\n")
+              out.write(f"evidence_sha256={evidence_sha}\n")
+          print(
+              f"Generated verified {evidence_name} ({gate_mode}, "
+              f"{len(contracts_summary)} contracts, sha256={evidence_sha})"
+          )
+          PY
+
+      - name: Verify packaged artifacts unchanged after smoke and DRIFT checks
         shell: bash
         env:
           TARBALL_NAME: ${{ steps.package.outputs.tarball_name }}
           EXPECTED_TAR_SHA: ${{ steps.package.outputs.tarball_sha256 }}
           EXPECTED_SUMS_SHA: ${{ steps.package.outputs.sums_sha256 }}
           EXPECTED_NOTES_SHA: ${{ steps.package.outputs.notes_sha256 }}
+          DRIFT_EVIDENCE_NAME: ${{ steps.drift.outputs.evidence_name }}
+          EXPECTED_DRIFT_SHA: ${{ steps.drift.outputs.evidence_sha256 }}
         run: |
           python3 -I - <<'PY'
           import hashlib
@@ -844,20 +1688,30 @@ jobs:
           from pathlib import Path
 
           tar_name = os.environ["TARBALL_NAME"]
+          drift_name = os.environ.get("DRIFT_EVIDENCE_NAME", "").strip()
+          drift_sha = os.environ.get("EXPECTED_DRIFT_SHA", "").strip()
+          if bool(drift_name) != bool(drift_sha):
+              raise SystemExit(f"Inconsistent DRIFT evidence outputs: name={drift_name!r} sha={drift_sha!r}")
+
           dist = Path(".build/dist")
+          expected_entries = sorted([tar_name, "SHA256SUMS"] + ([drift_name] if drift_name else []))
           entries = sorted(p.name for p in dist.iterdir())
-          if entries != sorted([tar_name, "SHA256SUMS"]):
-              raise SystemExit(f"Unexpected .build/dist contents after smoke test: {entries}")
+          if entries != expected_entries:
+              raise SystemExit(
+                  f"Unexpected .build/dist contents after verification: {entries} (expected {expected_entries})"
+              )
           checks = [
               (dist / tar_name, os.environ["EXPECTED_TAR_SHA"]),
               (dist / "SHA256SUMS", os.environ["EXPECTED_SUMS_SHA"]),
               (Path(".build/release-notes.md"), os.environ["EXPECTED_NOTES_SHA"]),
           ]
+          if drift_name:
+              checks.append((dist / drift_name, drift_sha))
           for path, expected in checks:
               actual = hashlib.sha256(path.read_bytes()).hexdigest()
               if actual != expected:
-                  raise SystemExit(f"Artifact modified during smoke test: {path} ({actual} != {expected})")
-          print("Verified packaged artifacts unchanged after consumer smoke test.")
+                  raise SystemExit(f"Artifact modified during verification: {path} ({actual} != {expected})")
+          print(f"Verified packaged artifacts unchanged ({len(expected_entries)} dist file(s)).")
           PY
 
       - name: Upload verified release bundle
@@ -866,8 +1720,7 @@ jobs:
         with:
           name: release-bundle
           path: |
-            .build/dist/${{ steps.package.outputs.tarball_name }}
-            .build/dist/SHA256SUMS
+            .build/dist
             .build/release-notes.md
           include-hidden-files: true
           overwrite: true
@@ -897,6 +1750,8 @@ jobs:
           EXPECTED_TAR_SHA: ${{ needs.verify-and-package.outputs.tarball_sha256 }}
           EXPECTED_SUMS_SHA: ${{ needs.verify-and-package.outputs.sums_sha256 }}
           EXPECTED_NOTES_SHA: ${{ needs.verify-and-package.outputs.notes_sha256 }}
+          DRIFT_EVIDENCE_NAME: ${{ needs.verify-and-package.outputs.drift_evidence_name }}
+          EXPECTED_DRIFT_SHA: ${{ needs.verify-and-package.outputs.drift_evidence_sha256 }}
         run: |
           python3 -I - <<'PY'
           import hashlib
@@ -904,15 +1759,25 @@ jobs:
           from pathlib import Path
 
           tar_name = os.environ["TARBALL_NAME"]
+          drift_name = os.environ.get("DRIFT_EVIDENCE_NAME", "").strip()
+          drift_sha = os.environ.get("EXPECTED_DRIFT_SHA", "").strip()
+          if bool(drift_name) != bool(drift_sha):
+              raise SystemExit(f"Inconsistent DRIFT evidence outputs in publish job: name={drift_name!r} sha={drift_sha!r}")
+
           dist = Path(".build/dist")
+          expected_entries = sorted([tar_name, "SHA256SUMS"] + ([drift_name] if drift_name else []))
           entries = sorted(p.name for p in dist.iterdir())
-          if entries != sorted([tar_name, "SHA256SUMS"]):
-              raise SystemExit(f"Unexpected .build/dist contents in publish job: {entries}")
+          if entries != expected_entries:
+              raise SystemExit(
+                  f"Unexpected .build/dist contents in publish job: {entries} (expected {expected_entries})"
+              )
           checks = [
               (dist / tar_name, os.environ["EXPECTED_TAR_SHA"]),
               (dist / "SHA256SUMS", os.environ["EXPECTED_SUMS_SHA"]),
               (Path(".build/release-notes.md"), os.environ["EXPECTED_NOTES_SHA"]),
           ]
+          if drift_name:
+              checks.append((dist / drift_name, drift_sha))
           for path, expected in checks:
               actual = hashlib.sha256(path.read_bytes()).hexdigest()
               if actual != expected:
@@ -928,6 +1793,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify-and-package.outputs.tag }}
           TARBALL_NAME: ${{ needs.verify-and-package.outputs.tarball_name }}
+          DRIFT_EVIDENCE_NAME: ${{ needs.verify-and-package.outputs.drift_evidence_name }}
         run: |
           python3 -I - "$TAG" "$TARBALL_NAME" <<'PY'
           from __future__ import annotations
@@ -947,13 +1813,14 @@ jobs:
 
           tag = sys.argv[1]
           tarball_name = sys.argv[2]
+          drift_name = os.environ.get("DRIFT_EVIDENCE_NAME", "").strip()
           repo = os.environ["GITHUB_REPOSITORY"]
           api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
           if not api_base.startswith("https://"):
               raise SystemExit(f"Unsupported GITHUB_API_URL scheme: {api_base!r}")
           token = os.environ.get("GH_TOKEN", "").strip()
           dist = Path(".build/dist")
-          expected_names = [tarball_name, "SHA256SUMS"]
+          expected_names = [tarball_name, "SHA256SUMS"] + ([drift_name] if drift_name else [])
 
           def sha256_file(path: Path) -> str:
               h = hashlib.sha256()
@@ -1093,8 +1960,10 @@ jobs:
                       check=True,
                   )
                   published_sha = sha256_file(downloaded)
-                  api_digest = asset.get("digest") or ""
-                  if api_digest.startswith("sha256:"):
+                  api_digest = asset.get("digest")
+                  if api_digest is not None:
+                      if not isinstance(api_digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", api_digest):
+                          raise SystemExit(f"Invalid GitHub API digest format for {name!r}: {api_digest!r}")
                       declared = api_digest.split(":", 1)[1]
                       if declared != published_sha:
                           raise SystemExit(
@@ -1125,15 +1994,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.verify-and-package.outputs.tag }}
+          EXPECTED_COMMIT_SHA: ${{ needs.verify-and-package.outputs.commit_sha }}
           TARBALL_NAME: ${{ needs.verify-and-package.outputs.tarball_name }}
+          EXPECTED_TAR_SHA: ${{ needs.verify-and-package.outputs.tarball_sha256 }}
+          EXPECTED_SUMS_SHA: ${{ needs.verify-and-package.outputs.sums_sha256 }}
+          DRIFT_EVIDENCE_NAME: ${{ needs.verify-and-package.outputs.drift_evidence_name }}
+          EXPECTED_DRIFT_SHA: ${{ needs.verify-and-package.outputs.drift_evidence_sha256 }}
           RELEASE_EXISTS: ${{ steps.release-plan.outputs.release_exists }}
           UPLOAD_ASSETS: ${{ steps.release-plan.outputs.upload_assets }}
         run: |
           if [[ "$RELEASE_EXISTS" == false ]]; then
+            create_files=(".build/dist/${TARBALL_NAME}" ".build/dist/SHA256SUMS")
+            if [[ -n "$DRIFT_EVIDENCE_NAME" ]]; then
+              create_files+=(".build/dist/${DRIFT_EVIDENCE_NAME}")
+            fi
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "${GITHUB_REPOSITORY} ${TAG}" \
               --notes-file .build/release-notes.md \
-              -- ".build/dist/${TARBALL_NAME}" ".build/dist/SHA256SUMS"
+              -- "${create_files[@]}"
           elif [[ -z "$UPLOAD_ASSETS" ]]; then
             echo "Release ${TAG} already contains all expected assets with identical SHA-256 digests; skipping upload."
           else
@@ -1145,23 +2023,295 @@ jobs:
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" -- "${files[@]}"
           fi
 
-          # Post-verify the release is published (not draft) and holds all expected assets.
-          verify_json=$(mktemp "${RUNNER_TEMP:-/tmp}/v-release-view.XXXXXX")
-          trap 'rm -f -- "$verify_json"' EXIT
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$verify_json"
-          python3 -I - "$verify_json" "$TAG" "$TARBALL_NAME" <<'PY'
-          import json
-          from pathlib import Path
-          import sys
+          # Post-publish integrity verification:
+          # 1. Re-resolve the tag's live commit SHA via GitHub API and confirm parity.
+          # 2. Confirm the live release is published (not draft) with all expected assets.
+          # 3. Re-download every published asset and verify byte-for-byte SHA-256 parity
+          #    against the verified release bundle.
+          python3 -I - <<'PY'
+          from __future__ import annotations
 
-          info = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          tag, tarball_name = sys.argv[2], sys.argv[3]
-          if info.get("isDraft"):
-              raise SystemExit(f"Release {tag} is still a draft after publish step")
-          present = {a["name"] for a in info.get("assets", []) if isinstance(a, dict) and "name" in a}
-          required = {tarball_name, "SHA256SUMS"}
-          missing = sorted(required - present)
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["TAG"]
+          expected_commit = os.environ["EXPECTED_COMMIT_SHA"]
+          tarball_name = os.environ["TARBALL_NAME"]
+          expected_tar_sha = os.environ["EXPECTED_TAR_SHA"]
+          expected_sums_sha = os.environ["EXPECTED_SUMS_SHA"]
+          drift_name = os.environ.get("DRIFT_EVIDENCE_NAME", "").strip()
+          expected_drift_sha = os.environ.get("EXPECTED_DRIFT_SHA", "").strip()
+          api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+          if not api_base.startswith("https://"):
+              raise SystemExit(f"Unsupported GITHUB_API_URL scheme: {api_base!r}")
+          token = os.environ.get("GH_TOKEN", "").strip()
+          dist = Path(".build/dist")
+
+          expected_digests: dict[str, str] = {
+              tarball_name: expected_tar_sha,
+              "SHA256SUMS": expected_sums_sha,
+          }
+          if drift_name:
+              expected_digests[drift_name] = expected_drift_sha
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def api_get_json(url: str, *, retry_404: bool = False) -> object:
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "v-library-release-workflow",
+              }
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              last_err: Exception | None = None
+              for attempt in range(4):
+                  req = urllib.request.Request(url, headers=headers)
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          return json.loads(resp.read().decode("utf-8"))
+                  except urllib.error.HTTPError as err:
+                      body = err.read().decode("utf-8", errors="replace").strip()
+                      if ((retry_404 and err.code == 404) or err.code in (500, 502, 503, 504)) and attempt < 3:
+                          last_err = err
+                          time.sleep(2 * (attempt + 1))
+                          continue
+                      raise SystemExit(
+                          f"Post-publish GitHub API request failed ({err.code}) for {url}: {body or err.reason}"
+                      )
+                  except OSError as err:
+                      if attempt < 3:
+                          last_err = err
+                          time.sleep(2 * (attempt + 1))
+                          continue
+                      raise SystemExit(f"Post-publish GitHub API network error for {url}: {err}")
+              raise SystemExit(f"Post-publish GitHub API request failed for {url}: {last_err}")
+
+          # 1. Re-resolve refs/tags/<TAG> via GitHub Git Data API (peeling annotated tags).
+          encoded_tag = urllib.parse.quote(tag, safe="")
+          ref_payload = api_get_json(f"{api_base}/repos/{repo}/git/ref/tags/{encoded_tag}")
+          if not isinstance(ref_payload, dict) or not isinstance(ref_payload.get("object"), dict):
+              raise SystemExit(f"Post-publish tag ref lookup returned unexpected payload for {tag}")
+          obj = ref_payload["object"]
+          live_sha = obj.get("sha", "")
+          obj_type = obj.get("type", "")
+          for _ in range(5):
+              if obj_type != "tag":
+                  break
+              if not re.fullmatch(r"[0-9a-f]{40}", str(live_sha)):
+                  raise SystemExit(f"Malformed tag object SHA while peeling {tag}: {live_sha!r}")
+              tag_obj = api_get_json(f"{api_base}/repos/{repo}/git/tags/{live_sha}")
+              if not isinstance(tag_obj, dict) or not isinstance(tag_obj.get("object"), dict):
+                  raise SystemExit(f"Unexpected annotated tag object payload for {tag} ({live_sha})")
+              obj = tag_obj["object"]
+              live_sha = obj.get("sha", "")
+              obj_type = obj.get("type", "")
+          if obj_type != "commit" or not re.fullmatch(r"[0-9a-f]{40}", str(live_sha)):
+              raise SystemExit(f"Post-publish tag {tag} did not resolve to a commit SHA: type={obj_type!r} sha={live_sha!r}")
+          if live_sha != expected_commit:
+              raise SystemExit(
+                  f"Post-publish tag integrity violation: {tag} now resolves to {live_sha}, "
+                  f"expected verified commit {expected_commit}"
+              )
+          print(f"Post-publish verified tag {tag} still resolves to commit {live_sha}")
+
+          def check_present_api_digests(by_name: dict[str, dict]) -> None:
+              for name, expected_sha in sorted(expected_digests.items()):
+                  asset = by_name.get(name)
+                  if asset is None:
+                      continue
+                  api_digest = asset.get("digest")
+                  if api_digest is not None:
+                      if not isinstance(api_digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", api_digest):
+                          raise SystemExit(f"Post-publish invalid API digest format for {name!r}: {api_digest!r}")
+                      declared = api_digest.split(":", 1)[1]
+                      if declared != expected_sha:
+                          raise SystemExit(
+                              f"Post-publish API digest mismatch for {name!r}: "
+                              f"api={declared} != expected={expected_sha}"
+                          )
+
+          # 2. Fetch live release and poll briefly for newly uploaded assets to converge,
+          #    failing immediately if any already-present asset has a wrong API digest.
+          assets_by_name: dict[str, dict] = {}
+          missing: list[str] = []
+          for poll_attempt in range(5):
+              rel = api_get_json(f"{api_base}/repos/{repo}/releases/tags/{encoded_tag}", retry_404=True)
+              if not isinstance(rel, dict):
+                  raise SystemExit(f"Post-publish release lookup returned non-object for {tag}")
+              if rel.get("draft"):
+                  raise SystemExit(f"Release {tag} is still a draft after publish step")
+              if rel.get("tag_name") != tag:
+                  raise SystemExit(f"Published release tag_name={rel.get('tag_name')!r} != {tag!r}")
+
+              assets_by_name = {}
+              for item in rel.get("assets", []):
+                  if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                      continue
+                  name = item["name"]
+                  if name in assets_by_name:
+                      raise SystemExit(f"Published release {tag} contains duplicate asset name {name!r}")
+                  assets_by_name[name] = item
+
+              check_present_api_digests(assets_by_name)
+              missing = sorted(set(expected_digests) - set(assets_by_name))
+              if not missing:
+                  break
+              if poll_attempt < 4:
+                  time.sleep(2 * (poll_attempt + 1))
           if missing:
               raise SystemExit(f"Published release {tag} is missing required assets: {missing}")
-          print(f"Confirmed published release {tag} with assets: {sorted(required)}")
+
+          def validate_drift_evidence_payload(ev: object) -> None:
+              if not isinstance(ev, dict):
+                  raise SystemExit("Published DRIFT evidence is not a JSON object")
+              if type(ev.get("schema_version")) is not int or ev["schema_version"] != 1:
+                  raise SystemExit(f"Invalid DRIFT evidence schema_version: {ev.get('schema_version')!r}")
+              for key, exp in (
+                  ("repo", repo),
+                  ("tag", tag),
+                  ("commit_sha", expected_commit),
+                  ("tarball", tarball_name),
+                  ("tarball_sha256", expected_tar_sha),
+              ):
+                  if ev.get(key) != exp:
+                      raise SystemExit(f"DRIFT evidence {key!r} mismatch: {ev.get(key)!r} != {exp!r}")
+              if type(ev.get("gate_passed")) is not bool or ev["gate_passed"] is not True:
+                  raise SystemExit(f"DRIFT evidence gate_passed must be true: {ev.get('gate_passed')!r}")
+              mode = ev.get("gate_mode")
+              if mode not in ("oss-contract-gate", "enterprise-mutation-gate"):
+                  raise SystemExit(f"Unsupported DRIFT evidence gate_mode: {mode!r}")
+              mut_incl = ev.get("mutation_proofs_included")
+              if type(mut_incl) is not bool or mut_incl != (mode == "enterprise-mutation-gate"):
+                  raise SystemExit(f"Contradictory mutation_proofs_included={mut_incl!r} for gate_mode={mode!r}")
+              cli_ver = ev.get("drift_cli_version")
+              cli_rep = ev.get("drift_cli_reported")
+              if not isinstance(cli_ver, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cli_ver):
+                  raise SystemExit(f"Invalid drift_cli_version: {cli_ver!r}")
+              rep_toks = cli_rep.split() if isinstance(cli_rep, str) else []
+              if len(rep_toks) < 2 or rep_toks[0] != "drift" or rep_toks[1] != cli_ver:
+                  raise SystemExit(f"Invalid drift_cli_reported: {cli_rep!r}")
+              if not isinstance(ev.get("config_sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", ev["config_sha256"]):
+                  raise SystemExit("Invalid config_sha256 in DRIFT evidence")
+              bp_sha = ev.get("bridge_provenance_sha256")
+              if bp_sha is not None and (not isinstance(bp_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", bp_sha)):
+                  raise SystemExit("Invalid bridge_provenance_sha256 in DRIFT evidence")
+              cfiles = ev.get("contract_files")
+              contracts = ev.get("contracts")
+              if not isinstance(cfiles, list) or not cfiles or not isinstance(contracts, list) or len(contracts) != len(cfiles):
+                  raise SystemExit("DRIFT evidence contract_files/contracts missing or mismatched")
+              for cf in cfiles:
+                  if (
+                      not isinstance(cf, dict)
+                      or not isinstance(cf.get("path"), str)
+                      or not cf["path"]
+                      or not isinstance(cf.get("sha256"), str)
+                      or not re.fullmatch(r"[0-9a-f]{64}", cf["sha256"])
+                  ):
+                      raise SystemExit(f"Malformed contract_files entry: {cf!r}")
+              seen_cids: set[str] = set()
+              for c in contracts:
+                  cid = c.get("contract") if isinstance(c, dict) else None
+                  if (
+                      not isinstance(c, dict)
+                      or not isinstance(cid, str) or not cid or cid in seen_cids
+                      or not isinstance(c.get("digest"), str) or not c["digest"]
+                      or not isinstance(c.get("ref"), str) or not c["ref"]
+                      or type(c.get("ok")) is not bool or c["ok"] is not True
+                      or c.get("approval") != "current"
+                      or c.get("config") != "current"
+                      or type(c.get("findings_count")) is not int or c["findings_count"] != 0
+                      or type(c.get("events")) is not int or c["events"] <= 0
+                      or type(c.get("cases_total")) is not int or c["cases_total"] <= 0
+                      or type(c.get("cases_verified")) is not int or c["cases_verified"] != c["cases_total"]
+                  ):
+                      raise SystemExit(f"Invalid DRIFT evidence contract entry: {c!r}")
+                  seen_cids.add(cid)
+                  muts = c.get("mutations")
+                  if mut_incl:
+                      if (
+                          not isinstance(muts, dict)
+                          or type(muts.get("ok")) is not bool or muts["ok"] is not True
+                          or not isinstance(muts.get("manifest"), str)
+                          or not re.fullmatch(r"sha256:[0-9a-f]{64}", muts["manifest"])
+                          or type(muts.get("killed")) is not int or muts["killed"] <= 0
+                          or type(muts.get("survived")) is not int or muts["survived"] != 0
+                          or type(muts.get("missing")) is not int or muts["missing"] != 0
+                          or type(muts.get("inconclusive")) is not int or muts["inconclusive"] != 0
+                      ):
+                          raise SystemExit(f"Invalid Enterprise mutation summary in DRIFT evidence: {muts!r}")
+                  elif muts is not None:
+                      raise SystemExit(f"Unexpected mutations payload in OSS DRIFT evidence: {muts!r}")
+
+          # 3. Re-download every expected release-bundle asset and verify byte-for-byte SHA-256 parity.
+          check_present_api_digests(assets_by_name)
+          with tempfile.TemporaryDirectory(prefix="v-release-postverify-") as tmp_str:
+              tmp_dir = Path(tmp_str)
+              for name, expected_sha in sorted(expected_digests.items()):
+                  downloaded = tmp_dir / name
+                  last_dl_err = ""
+                  for attempt in range(4):
+                      if downloaded.exists():
+                          downloaded.unlink()
+                      proc = subprocess.run(
+                          [
+                              "gh", "release", "download", tag,
+                              "--repo", repo,
+                              "--pattern", name,
+                              "--output", str(downloaded),
+                          ],
+                          text=True,
+                          capture_output=True,
+                      )
+                      if proc.returncode == 0 and downloaded.is_file():
+                          break
+                      last_dl_err = (proc.stderr or proc.stdout).strip()
+                      if attempt < 3:
+                          time.sleep(2 * (attempt + 1))
+                  else:
+                      raise SystemExit(
+                          f"Post-publish download failed for published asset {name!r}: {last_dl_err}"
+                      )
+                  actual_sha = sha256_file(downloaded)
+                  if actual_sha != expected_sha:
+                      raise SystemExit(
+                          f"Post-publish SHA-256 mismatch for downloaded asset {name!r}: "
+                          f"downloaded={actual_sha} != expected={expected_sha}"
+                      )
+                  local_sha = sha256_file(dist / name)
+                  if actual_sha != local_sha:
+                      raise SystemExit(
+                          f"Post-publish SHA-256 mismatch vs local bundle for {name!r}: "
+                          f"downloaded={actual_sha} != local={local_sha}"
+                      )
+                  if name == "SHA256SUMS":
+                      sums_lines = [l for l in downloaded.read_text(encoding="utf-8").splitlines() if l.strip()]
+                      if len(sums_lines) != 1:
+                          raise SystemExit(f"Published SHA256SUMS must have 1 entry, got {len(sums_lines)}")
+                      sm = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", sums_lines[0])
+                      if not sm or sm.group(2) != tarball_name or sm.group(1) != expected_tar_sha:
+                          raise SystemExit(f"Published SHA256SUMS content mismatch: {sums_lines[0]!r}")
+                  if drift_name and name == drift_name:
+                      validate_drift_evidence_payload(json.loads(downloaded.read_text(encoding="utf-8")))
+                  print(f"Post-publish verified byte-for-byte SHA-256 for {name}: {actual_sha}")
+
+          print(
+              f"Confirmed published release {tag} (commit {live_sha}) with byte-verified assets: "
+              f"{sorted(expected_digests)}"
+          )
           PY

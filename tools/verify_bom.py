@@ -12,6 +12,7 @@ import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -231,6 +232,143 @@ def verify_slsa_statement_payload(
     return True
 
 
+class _SafeHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Restrict HTTP redirects during asset downloads to HTTPS on trusted origins."""
+
+    def __init__(self, allowed_hosts: set[str]) -> None:
+        super().__init__()
+        self.allowed_hosts = allowed_hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        parsed = urllib.parse.urlparse(newurl)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not host:
+            raise BomError(f"Refusing non-HTTPS or malformed redirect URL: {newurl!r}")
+        if not (
+            host in self.allowed_hosts
+            or host.endswith(".githubusercontent.com")
+            or host.endswith(".github.com")
+        ):
+            raise BomError(f"Refusing redirect to untrusted host {host!r}: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def validate_api_digest_field(digest_val: object, *, label: str) -> str | None:
+    """Validate optional GitHub release asset digest field; return 64-hex sha256 or None if absent/null."""
+    if digest_val is None:
+        return None
+    if not isinstance(digest_val, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest_val):
+        raise BomError(f"Invalid or unsupported API digest for {label}: {digest_val!r}")
+    return digest_val.split(":", 1)[1]
+
+
+def validate_drift_evidence(
+    doc: object,
+    *,
+    repo: str,
+    tag: str,
+    commit_sha: str,
+    tarball: str,
+    tarball_sha256: str,
+) -> None:
+    """Strictly validate a drift-gate-evidence.json schema v1 receipt."""
+    if not isinstance(doc, dict):
+        raise BomError("drift-gate-evidence.json must be a JSON object")
+    if type(doc.get("schema_version")) is not int or doc["schema_version"] != 1:
+        raise BomError(f"drift-gate-evidence.json has unsupported schema_version: {doc.get('schema_version')!r}")
+    for key, expected in (
+        ("repo", repo),
+        ("tag", tag),
+        ("commit_sha", commit_sha),
+        ("tarball", tarball),
+        ("tarball_sha256", tarball_sha256),
+    ):
+        if doc.get(key) != expected:
+            raise BomError(f"drift-gate-evidence.json {key!r} mismatch ({doc.get(key)!r} != {expected!r})")
+    if type(doc.get("gate_passed")) is not bool or doc["gate_passed"] is not True:
+        raise BomError(f"drift-gate-evidence.json gate_passed must be true, got {doc.get('gate_passed')!r}")
+    mode = doc.get("gate_mode")
+    if mode not in ("oss-contract-gate", "enterprise-mutation-gate"):
+        raise BomError(f"drift-gate-evidence.json unsupported gate_mode: {mode!r}")
+    mut_incl = doc.get("mutation_proofs_included")
+    if type(mut_incl) is not bool or mut_incl != (mode == "enterprise-mutation-gate"):
+        raise BomError(
+            f"drift-gate-evidence.json contradictory mutation_proofs_included={mut_incl!r} for gate_mode={mode!r}"
+        )
+    cli_ver = doc.get("drift_cli_version")
+    cli_rep = doc.get("drift_cli_reported")
+    if not isinstance(cli_ver, str) or not SEMVER_RE.fullmatch(cli_ver):
+        raise BomError(f"drift-gate-evidence.json invalid drift_cli_version: {cli_ver!r}")
+    rep_tokens = cli_rep.split() if isinstance(cli_rep, str) else []
+    if len(rep_tokens) < 2 or rep_tokens[0] != "drift" or rep_tokens[1] != cli_ver:
+        raise BomError(f"drift-gate-evidence.json invalid drift_cli_reported: {cli_rep!r}")
+    if not isinstance(doc.get("config_sha256"), str) or not SHA256_RE.fullmatch(doc["config_sha256"]):
+        raise BomError("drift-gate-evidence.json invalid config_sha256")
+    bp_sha = doc.get("bridge_provenance_sha256")
+    if bp_sha is not None and (not isinstance(bp_sha, str) or not SHA256_RE.fullmatch(bp_sha)):
+        raise BomError("drift-gate-evidence.json invalid bridge_provenance_sha256")
+    cfiles = doc.get("contract_files")
+    contracts = doc.get("contracts")
+    if not isinstance(cfiles, list) or not cfiles or not isinstance(contracts, list) or len(contracts) != len(cfiles):
+        raise BomError("drift-gate-evidence.json missing or mismatched contract_files/contracts")
+    for cf in cfiles:
+        if (
+            not isinstance(cf, dict)
+            or not isinstance(cf.get("path"), str)
+            or not cf["path"]
+            or not isinstance(cf.get("sha256"), str)
+            or not SHA256_RE.fullmatch(cf["sha256"])
+        ):
+            raise BomError(f"drift-gate-evidence.json malformed contract_files entry: {cf!r}")
+    seen_cids: set[str] = set()
+    for c in contracts:
+        cid = c.get("contract") if isinstance(c, dict) else None
+        if (
+            not isinstance(c, dict)
+            or not isinstance(cid, str)
+            or not cid
+            or cid in seen_cids
+            or not isinstance(c.get("digest"), str)
+            or not c["digest"]
+            or not isinstance(c.get("ref"), str)
+            or not c["ref"]
+            or type(c.get("ok")) is not bool
+            or c["ok"] is not True
+            or c.get("approval") != "current"
+            or c.get("config") != "current"
+            or type(c.get("findings_count")) is not int
+            or c["findings_count"] != 0
+            or type(c.get("events")) is not int
+            or c["events"] <= 0
+            or type(c.get("cases_total")) is not int
+            or c["cases_total"] <= 0
+            or type(c.get("cases_verified")) is not int
+            or c["cases_verified"] != c["cases_total"]
+        ):
+            raise BomError(f"drift-gate-evidence.json invalid contract verdict: {c!r}")
+        seen_cids.add(cid)
+        muts = c.get("mutations")
+        if mut_incl:
+            if (
+                not isinstance(muts, dict)
+                or type(muts.get("ok")) is not bool
+                or muts["ok"] is not True
+                or not isinstance(muts.get("manifest"), str)
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", muts["manifest"])
+                or type(muts.get("killed")) is not int
+                or muts["killed"] <= 0
+                or type(muts.get("survived")) is not int
+                or muts["survived"] != 0
+                or type(muts.get("missing")) is not int
+                or muts["missing"] != 0
+                or type(muts.get("inconclusive")) is not int
+                or muts["inconclusive"] != 0
+            ):
+                raise BomError(f"drift-gate-evidence.json invalid Enterprise mutation summary: {muts!r}")
+        elif muts is not None:
+            raise BomError(f"drift-gate-evidence.json unexpected mutations payload in OSS mode: {muts!r}")
+
+
 class GitHubClient:
     """Minimal stdlib GitHub REST client with retries, rate-limit diagnostics, and public-read fallback."""
 
@@ -268,7 +406,15 @@ class GitHubClient:
                         raise BomError(f"Malformed JSON from {url}: {err}")
                     return data, resp.headers.get("Link"), resp.status
             except urllib.error.HTTPError as err:
-                body = err.read().decode("utf-8", errors="replace").strip()
+                try:
+                    body = err.read().decode("utf-8", errors="replace").strip()
+                except (OSError, http.client.HTTPException) as read_err:
+                    if attempt < 2:
+                        time.sleep(2 * (attempt + 1))
+                        continue
+                    raise BomError(
+                        f"GitHub API error ({err.code}) with interrupted body for {url}: {read_err}"
+                    ) from read_err
                 if allow_404 and err.code == 404:
                     try:
                         err_json = json.loads(body) if body else None
@@ -299,12 +445,20 @@ class GitHubClient:
                     time.sleep(2 * (attempt + 1))
                     continue
                 raise BomError(f"GitHub API error ({err.code}) for {url}: {body or err.reason}")
-            except OSError as err:
+            except (OSError, http.client.HTTPException) as err:
                 if attempt < 2:
                     time.sleep(2 * (attempt + 1))
                     continue
                 raise BomError(f"GitHub API network error for {url}: {err}")
         raise BomError(f"GitHub API request exhausted retries: {url}")
+
+    def _download_opener(self, allowed_host: str) -> urllib.request.OpenerDirector:
+        hosts = {
+            (urllib.parse.urlparse(allowed_host).hostname or "").lower(),
+            (urllib.parse.urlparse(self.api_url).hostname or "").lower(),
+        }
+        hosts.discard("")
+        return urllib.request.build_opener(_SafeHttpsRedirectHandler(hosts))
 
     def get_paginated_list(self, path: str) -> list[dict]:
         items: list[dict] = []
@@ -332,34 +486,43 @@ class GitHubClient:
             raise BomError(f"Refusing unexpected download origin: {url}")
         return url
 
-    def get_text_url(self, url: object, allowed_host: str) -> str:
+    def get_bytes_url(self, url: object, allowed_host: str) -> bytes:
         checked_url = self._validate_download_url(url, allowed_host)
         headers = {"User-Agent": "v-ecosystem-bom-verifier"}
+        opener = self._download_opener(allowed_host)
         for attempt in range(3):
             req = urllib.request.Request(checked_url, headers=headers)
             try:
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    return resp.read().decode("utf-8")
+                with opener.open(req, timeout=30) as resp:
+                    return resp.read()
             except urllib.error.HTTPError as err:
                 if err.code in (500, 502, 503, 504) and attempt < 2:
                     time.sleep(2 * (attempt + 1))
                     continue
                 raise BomError(f"Download failed ({err.code}) for {checked_url}: {err.reason}")
-            except OSError as err:
+            except (OSError, http.client.HTTPException) as err:
                 if attempt < 2:
                     time.sleep(2 * (attempt + 1))
                     continue
                 raise BomError(f"Download network error for {checked_url}: {err}")
         raise BomError(f"Download exhausted retries: {checked_url}")
 
+    def get_text_url(self, url: object, allowed_host: str) -> str:
+        raw = self.get_bytes_url(url, allowed_host)
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError as err:
+            raise BomError(f"Non-UTF-8 response downloading {url}: {err}") from err
+
     def stream_sha256_url(self, url: object, allowed_host: str) -> str:
         checked_url = self._validate_download_url(url, allowed_host)
         headers = {"User-Agent": "v-ecosystem-bom-verifier"}
+        opener = self._download_opener(allowed_host)
         for attempt in range(3):
             req = urllib.request.Request(checked_url, headers=headers)
             try:
                 hasher = hashlib.sha256()
-                with urllib.request.urlopen(req, timeout=60) as resp:
+                with opener.open(req, timeout=60) as resp:
                     for chunk in iter(lambda: resp.read(65536), b""):
                         hasher.update(chunk)
                 return hasher.hexdigest()
@@ -368,7 +531,7 @@ class GitHubClient:
                     time.sleep(2 * (attempt + 1))
                     continue
                 raise BomError(f"Tarball download failed ({err.code}) for {checked_url}: {err.reason}")
-            except OSError as err:
+            except (OSError, http.client.HTTPException) as err:
                 if attempt < 2:
                     time.sleep(2 * (attempt + 1))
                     continue
@@ -636,14 +799,22 @@ def verify_entry_online(
         if sums_asset is None:
             errors.append(f"{repo}@{tag}: missing release asset 'SHA256SUMS'")
         if tar_asset is not None and sums_asset is not None:
-            api_digest = tar_asset.get("digest") or ""
-            if api_digest.startswith("sha256:"):
-                declared = api_digest.split(":", 1)[1]
-                if declared != tarball_sha256:
-                    errors.append(
-                        f"{repo}@{tag}: GitHub API digest mismatch (BOM={tarball_sha256}, live={declared})"
-                    )
-            sums_txt = client.get_text_url(sums_asset.get("browser_download_url"), host)
+            declared = validate_api_digest_field(tar_asset.get("digest"), label=f"{repo}@{tag} {tarball}")
+            if declared is not None and declared != tarball_sha256:
+                errors.append(
+                    f"{repo}@{tag}: GitHub API digest mismatch (BOM={tarball_sha256}, live={declared})"
+                )
+            sums_raw = client.get_bytes_url(sums_asset.get("browser_download_url"), host)
+            sums_actual_sha = hashlib.sha256(sums_raw).hexdigest()
+            declared_sums = validate_api_digest_field(sums_asset.get("digest"), label=f"{repo}@{tag} SHA256SUMS")
+            if declared_sums is not None and declared_sums != sums_actual_sha:
+                errors.append(
+                    f"{repo}@{tag}: SHA256SUMS API digest mismatch (api={declared_sums}, actual={sums_actual_sha})"
+                )
+            try:
+                sums_txt = sums_raw.decode("utf-8")
+            except UnicodeDecodeError as err:
+                raise BomError(f"{repo}@{tag}: non-UTF-8 SHA256SUMS: {err}") from err
             sums_digest = parse_external_sha256sums(sums_txt, tarball)
             if sums_digest != tarball_sha256:
                 errors.append(
@@ -656,6 +827,33 @@ def verify_entry_online(
                         f"{repo}@{tag}: downloaded tarball SHA-256 mismatch "
                         f"(BOM={tarball_sha256}, actual={actual_tar_sha})"
                     )
+
+        drift_asset = assets.get("drift-gate-evidence.json")
+        drift_sha: str | None = None
+        if drift_asset is not None:
+            drift_raw = client.get_bytes_url(drift_asset.get("browser_download_url"), host)
+            drift_sha = hashlib.sha256(drift_raw).hexdigest()
+            declared_drift = validate_api_digest_field(
+                drift_asset.get("digest"), label=f"{repo}@{tag} drift-gate-evidence.json"
+            )
+            if declared_drift is not None and declared_drift != drift_sha:
+                errors.append(
+                    f"{repo}@{tag}: drift-gate-evidence.json API digest mismatch "
+                    f"(api={declared_drift}, actual={drift_sha})"
+                )
+            try:
+                drift_doc = json.loads(drift_raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as err:
+                errors.append(f"{repo}@{tag}: malformed drift-gate-evidence.json: {err}")
+            else:
+                validate_drift_evidence(
+                    drift_doc,
+                    repo=repo,
+                    tag=tag,
+                    commit_sha=commit_sha,
+                    tarball=tarball,
+                    tarball_sha256=tarball_sha256,
+                )
 
         live_vver = client.get_repo_file_at_ref(repo, ".v-version", commit_sha).strip()
         if live_vver != entry["v_version"]:
@@ -689,6 +887,21 @@ def verify_entry_online(
                     f"{repo}@{tag}: SLSA provenance payload mismatch "
                     f"(BOM={entry['slsa_attested']}, live={live_att})"
                 )
+            if drift_sha is not None:
+                drift_att = client.check_slsa_provenance(
+                    repo=repo,
+                    tag=tag,
+                    commit_sha=commit_sha,
+                    tarball="drift-gate-evidence.json",
+                    tarball_sha256=drift_sha,
+                    host=host,
+                    predicate_type=predicate_type,
+                    trusted_builder_prefix=trusted_builder_prefix,
+                )
+                if not drift_att:
+                    errors.append(
+                        f"{repo}@{tag}: drift-gate-evidence.json lacks matching SLSA provenance attestation"
+                    )
 
         if check_latest:
             releases = client.get_paginated_list(f"repos/{repo}/releases?per_page=100")
@@ -819,10 +1032,18 @@ def fetch_library_entry(
     sums_asset = assets.get("SHA256SUMS")
     if tar_asset is None or sums_asset is None:
         raise BomError(f"{repo}@{tag}: release must contain both {tarball!r} and 'SHA256SUMS'")
-    sums_txt = client.get_text_url(sums_asset.get("browser_download_url"), host)
+    sums_raw = client.get_bytes_url(sums_asset.get("browser_download_url"), host)
+    sums_actual_sha = hashlib.sha256(sums_raw).hexdigest()
+    declared_sums = validate_api_digest_field(sums_asset.get("digest"), label=f"{repo}@{tag} SHA256SUMS")
+    if declared_sums is not None and declared_sums != sums_actual_sha:
+        raise BomError(f"{repo}@{tag}: SHA256SUMS API digest disagrees with downloaded bytes")
+    try:
+        sums_txt = sums_raw.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise BomError(f"{repo}@{tag}: non-UTF-8 SHA256SUMS: {err}") from err
     tarball_sha256 = parse_external_sha256sums(sums_txt, tarball)
-    api_digest = tar_asset.get("digest") or ""
-    if api_digest.startswith("sha256:") and api_digest.split(":", 1)[1] != tarball_sha256:
+    declared_api = validate_api_digest_field(tar_asset.get("digest"), label=f"{repo}@{tag} {tarball}")
+    if declared_api is not None and declared_api != tarball_sha256:
         raise BomError(f"{repo}@{tag}: API digest disagrees with SHA256SUMS")
     # Independently stream and hash the actual release tarball bytes during generation.
     actual_tar_sha = client.stream_sha256_url(tar_asset.get("browser_download_url"), host)

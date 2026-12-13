@@ -31,9 +31,11 @@ Pin callers to an immutable full commit SHA (never `@main`). The caller supplies
 `.v-version`, `tools/test.py`, and the Makefile targets
 for enabled Linux checks. Documentation and import scripts are optional; the
 canonical [`tools/check_docs.py`](tools/check_docs.py) lives in this repository.
-Documentation-only and `tools/check_docs.py`-only PRs and pushes skip native
-and Linux quality jobs; `ci-gate` reports the combined result. ThreadSanitizer
-is opt-in (`run_tsan: true`).
+Documentation-only and `tools/check_docs.py`-only pull requests skip native
+and Linux quality jobs; pushes to `main` and `workflow_dispatch` always run the
+full suite so commits on `main` carry complete native and sanitizer evidence.
+`ci-gate` reports the combined result. ThreadSanitizer is opt-in
+(`run_tsan: true`).
 
 The static policy check reads the top-level `version` in the caller's
 `vlint.toml`. By default (`vlint_version: 'latest'`, or an empty value), CI
@@ -88,14 +90,20 @@ handing off SHA-256-verified artifacts to the `publish` job, enforcing three
 integrity gates by default:
 
 1. **Tagged commit CI gate (`require_ci_gate: true`):** resolves the tag's
-   commit SHA and checks via GitHub API that `ci / ci-gate` completed with
-   `success` (check-run or commit status) on that exact commit with no
-   in-progress or overlapping failing runs. Wait for `ci / ci-gate` to turn
-   green on the commit before pushing the tag (or re-run the release workflow
-   after CI completes); set `require_ci_gate: false` only for an explicit
-   opt-out. Public repositories work with the three write permissions shown
-   above; private repositories (or callers wishing to avoid anonymous API quota
-   for check-runs) should also grant `checks: read` and `statuses: read`.
+   commit SHA and checks via GitHub API that one coherent full GitHub Actions
+   CI suite (`check_suite.id`) completed with `success` on that exact commit —
+   verifying `ci-gate`, `docs-check`, `native (ubuntu-latest)`,
+   `linux-quality`, and `native (windows-latest)` (unless the caller disables
+   Windows with `run_windows: false`) with no in-progress, skipped, or
+   overlapping failing runs. Docs-only fast-path runs cannot authorize a
+   release. Wait for full CI to turn green on the commit before pushing the tag
+   (or trigger `workflow_dispatch` on `ci.yml` and re-run the release
+   workflow); set `require_ci_gate: false` only for an explicit opt-out.
+   `verify-and-package` stays scoped to `permissions: contents: read` so
+   existing three-permission public callers need zero changes (public
+   check-runs and statuses are read via the unauthenticated fallback); private
+   repositories (or callers wishing to avoid anonymous API quota) should pass
+   the optional `secrets.ci_gate_token` with `checks:read` and `statuses:read`.
 2. **Isolated tarball consumer smoke test (`run_consumer_smoke: true`):**
    verifies external `.build/dist/SHA256SUMS`, safely extracts the packaged
    tarball into a clean temporary directory outside the repository working tree
@@ -105,14 +113,29 @@ integrity gates by default:
    `examples/basic` from the extracted module under both default GC and
    `-gc none -cc gcc`, and verifies that `.build/dist/*` digests did not change
    before attestation.
-3. **Immutable idempotent release upload:** never uses `--clobber`. If an
-   unpublished draft release exists for the tag, the workflow fails closed with
-   recovery instructions rather than silently uploading to an unpublished draft.
-   If a published GitHub Release already exists for the tag, each already
-   published expected asset is downloaded and compared by SHA-256 against
-   `.build/dist/` — a digest mismatch fails closed, matching assets are skipped,
-   and only missing assets are uploaded, followed by a post-publish check
-   confirming the release is published with all required assets.
+3. **Optional read-only DRIFT gate evidence (`attach_drift_evidence: false`):**
+   opt-in without drift for existing callers. When enabled and both
+   `.drift/config.toml` and `tools/drift/cli-version` are present, verifies
+   that `.drift/` is excluded from the library tarball, verifies the pinned
+   DRIFT CLI archive against freshly fetched `SHA256SUMS` on every run (cache
+   hit or miss), executes the read-only contract gate (never `drift approve`,
+   recording `gate_mode` honestly for Enterprise vs public OSS CLI and
+   preserving repository-specific `v` test flags), confirms the tracked
+   checkout remained unchanged, and attaches a deterministic
+   `drift-gate-evidence.json` as a separate SLSA-attested release asset while
+   keeping `SHA256SUMS` compatible with existing consumers and
+   `tools/verify_bom.py`.
+4. **Immutable idempotent upload & post-publish verification:** never uses
+   `--clobber`. If an unpublished draft release exists for the tag, the
+   workflow fails closed with recovery instructions rather than silently
+   uploading to an unpublished draft. If a published GitHub Release already
+   exists for the tag, each already published expected asset is downloaded and
+   compared by SHA-256 against `.build/dist/` — a digest mismatch fails closed,
+   matching assets are skipped, and only missing assets are uploaded. After
+   publishing, the workflow re-resolves the tag's commit SHA via the GitHub API
+   and re-downloads every expected asset in the verified release bundle
+   (`<tarball>`, `SHA256SUMS`, and `drift-gate-evidence.json` when attached) to
+   verify byte-for-byte SHA-256 parity and payload validity.
 
 ## Ecosystem Bill of Materials (BOM) and clean-room smoke test
 
