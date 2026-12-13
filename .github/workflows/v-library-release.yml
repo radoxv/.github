@@ -11,29 +11,282 @@ name: V library release
         description: "Generate SLSA build provenance for the release artifacts"
         type: boolean
         default: true
+      require_ci_gate:
+        description: "Require a passing 'ci / ci-gate' check-run or commit status on the tagged commit SHA before publishing"
+        type: boolean
+        default: true
+      run_consumer_smoke:
+        description: "Extract the packaged release tarball into an isolated directory and compile and run an external consumer smoke test"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
   id-token: write
   attestations: write
 
+env:
+  V_C_ERROR_BUG_REPORT_DISABLED: "1"
+
 jobs:
-  release:
+  verify-and-package:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      commit_sha: ${{ steps.tag.outputs.commit_sha }}
+      pkg_name: ${{ steps.package.outputs.pkg_name }}
+      tarball_name: ${{ steps.package.outputs.tarball_name }}
+      tarball_sha256: ${{ steps.package.outputs.tarball_sha256 }}
+      sums_sha256: ${{ steps.package.outputs.sums_sha256 }}
+      notes_sha256: ${{ steps.package.outputs.notes_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify tagged metadata and package release
+
+      - name: Validate tag and verify CI gate on tagged commit
+        id: tag
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_CI_GATE: ${{ inputs.require_ci_gate }}
         run: |
           if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
             echo 'Release requires a vX.Y.Z tag.' >&2
             exit 1
           fi
           VERSION="${BASH_REMATCH[1]}"
+          TAG="$GITHUB_REF_NAME"
+          TAG_SHA=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          if [[ ! "$TAG_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid resolved commit SHA for tag ${TAG}: ${TAG_SHA}" >&2
+            exit 1
+          fi
+          if [[ "$TAG_SHA" != "$GITHUB_SHA" ]]; then
+            echo "Tag ${TAG} resolves to ${TAG_SHA}, but GITHUB_SHA is ${GITHUB_SHA}." >&2
+            exit 1
+          fi
+
+          {
+            printf 'tag=%s\n' "$TAG"
+            printf 'version=%s\n' "$VERSION"
+            printf 'commit_sha=%s\n' "$TAG_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+          if [[ "$REQUIRE_CI_GATE" != true ]]; then
+            echo "WARNING: Skipping CI gate verification on ${TAG_SHA} (require_ci_gate=${REQUIRE_CI_GATE})."
+            exit 0
+          fi
+
+          python3 -I - "$TAG_SHA" <<'PY'
+          from __future__ import annotations
+
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          sha = sys.argv[1]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+              raise SystemExit(f"Invalid GITHUB_REPOSITORY: {repo!r}")
+          api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+          if not api_base.startswith("https://"):
+              raise SystemExit(f"Unsupported GITHUB_API_URL scheme: {api_base!r}")
+          token = os.environ.get("GH_TOKEN", "").strip()
+          gate_name = "ci / ci-gate"
+          max_pages = 20
+
+          def next_link(link_header: str | None) -> str | None:
+              if not link_header:
+                  return None
+              for part in link_header.split(","):
+                  match = re.match(r'\s*<([^>]+)>\s*;\s*rel="next"\s*$', part)
+                  if match:
+                      return match.group(1)
+              return None
+
+          def is_rate_limited(code: int, headers: object, body: str) -> bool:
+              if code == 429:
+                  return True
+              if code == 403:
+                  rem = getattr(headers, "get", lambda *_: "")("x-ratelimit-remaining", "")
+                  if rem == "0" or "rate limit" in body.lower():
+                      return True
+              return False
+
+          def request_json(url: str, use_token: bool) -> tuple[object, str | None]:
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "v-library-release-workflow",
+              }
+              if use_token and token:
+                  headers["Authorization"] = f"Bearer {token}"
+              last_err: Exception | None = None
+              for attempt in range(3):
+                  req = urllib.request.Request(url, headers=headers)
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          return json.loads(resp.read().decode("utf-8")), resp.headers.get("Link")
+                  except urllib.error.HTTPError as err:
+                      body = err.read().decode("utf-8", errors="replace").strip()
+                      if is_rate_limited(err.code, err.headers, body):
+                          retry_after_raw = err.headers.get("retry-after", "")
+                          wait_s = int(retry_after_raw) if retry_after_raw.isdigit() else 0
+                          if attempt < 2 and 0 < wait_s <= 15:
+                              time.sleep(wait_s)
+                              continue
+                          reset = err.headers.get("x-ratelimit-reset", "unknown")
+                          auth_mode = "authenticated" if (use_token and token) else "unauthenticated"
+                          raise SystemExit(
+                              f"GitHub API rate limit exceeded ({auth_mode}, HTTP {err.code}, reset={reset}) "
+                              f"while checking '{gate_name}' for {url}. "
+                              "Re-run after reset or grant 'checks: read' and 'statuses: read' to avoid anonymous quota."
+                          )
+                      if err.code == 403 and use_token and token:
+                          # Caller workflows may only grant contents/id-token/attestations;
+                          # public check-runs and commit statuses are readable without auth.
+                          return request_json(url, use_token=False)
+                      if err.code in (500, 502, 503, 504) and attempt < 2:
+                          last_err = err
+                          time.sleep(2 * (attempt + 1))
+                          continue
+                      raise SystemExit(
+                          f"GitHub API request failed ({err.code}) for {url}: {body or err.reason}. "
+                          "If this repository is private, grant 'checks: read' and 'statuses: read' to the caller workflow."
+                      )
+                  except OSError as err:
+                      if attempt < 2:
+                          last_err = err
+                          time.sleep(2 * (attempt + 1))
+                          continue
+                      raise SystemExit(f"GitHub API network error for {url}: {err}")
+              raise SystemExit(f"GitHub API request failed for {url}: {last_err}")
+
+          def fetch_paginated(initial_url: str, list_key: str) -> list[dict]:
+              items: list[dict] = []
+              url: str | None = initial_url
+              pages = 0
+              while url is not None:
+                  pages += 1
+                  if pages > max_pages:
+                      raise SystemExit(f"Exceeded pagination cap ({max_pages}) while querying {initial_url}")
+                  payload, link = request_json(url, use_token=True)
+                  if not isinstance(payload, dict) or not isinstance(payload.get(list_key), list):
+                      raise SystemExit(f"Unexpected GitHub API response shape from {url}")
+                  items.extend(payload[list_key])
+                  nxt = next_link(link)
+                  if nxt is not None and not nxt.startswith(api_base + "/"):
+                      raise SystemExit(f"Refusing to follow cross-origin pagination link: {nxt}")
+                  url = nxt
+              return items
+
+          check_runs_url = (
+              f"{api_base}/repos/{repo}/commits/{sha}/check-runs"
+              f"?check_name={urllib.parse.quote(gate_name, safe='')}&filter=all&per_page=100"
+          )
+          raw_check_runs = fetch_paginated(check_runs_url, "check_runs")
+          matching_runs = [
+              cr for cr in raw_check_runs
+              if isinstance(cr, dict)
+              and cr.get("name") == gate_name
+              and cr.get("head_sha") == sha
+              and (cr.get("app") or {}).get("slug") == "github-actions"
+          ]
+
+          statuses_url = f"{api_base}/repos/{repo}/commits/{sha}/status?per_page=100"
+          raw_statuses = fetch_paginated(statuses_url, "statuses")
+          matching_statuses = [
+              st for st in raw_statuses
+              if isinstance(st, dict) and st.get("context") == gate_name
+          ]
+
+          if not matching_runs and not matching_statuses:
+              raise SystemExit(
+                  f"CI gate verification failed: no '{gate_name}' check-run or commit status found on commit {sha}. "
+                  "Wait for CI to complete on the tagged commit before releasing (or pass require_ci_gate: false for explicit opt-out)."
+              )
+
+          if matching_runs:
+              incomplete = [cr for cr in matching_runs if cr.get("status") != "completed"]
+              if incomplete:
+                  summary = ", ".join(f"id={cr.get('id')} status={cr.get('status')}" for cr in incomplete)
+                  raise SystemExit(
+                      f"CI gate verification failed: '{gate_name}' has incomplete check-run(s) on {sha} ({summary}). "
+                      "Wait for CI to complete and re-run this release workflow."
+                  )
+              # Deterministic rerun & overlap rule:
+              # 1. Select the latest completed run by (completed_at, started_at, id).
+              # 2. Require latest.conclusion == 'success'.
+              # 3. Any earlier non-passing run whose execution interval [started_at, completed_at]
+              #    overlaps latest's interval (completed_at >= latest.started_at, or missing timestamps)
+              #    fails closed; strictly sequential retries (earlier.completed_at < latest.started_at) pass.
+              matching_runs.sort(
+                  key=lambda cr: (
+                      cr.get("completed_at") or "",
+                      cr.get("started_at") or "",
+                      int(cr.get("id") or 0),
+                  )
+              )
+              latest = matching_runs[-1]
+              if latest.get("conclusion") != "success":
+                  raise SystemExit(
+                      f"CI gate verification failed: latest '{gate_name}' check-run on {sha} "
+                      f"(id={latest.get('id')}, completed_at={latest.get('completed_at')}) "
+                      f"has conclusion={latest.get('conclusion')!r}, expected 'success'."
+                  )
+              latest_started = latest.get("started_at") or ""
+              latest_completed = latest.get("completed_at") or ""
+              overlapping_failures = [
+                  cr for cr in matching_runs[:-1]
+                  if cr.get("conclusion") != "success"
+                  and (
+                      not latest_started
+                      or not (cr.get("completed_at") or "")
+                      or (cr.get("completed_at") or "") >= latest_started
+                  )
+              ]
+              if overlapping_failures:
+                  summary = ", ".join(
+                      f"id={cr.get('id')} conclusion={cr.get('conclusion')} completed_at={cr.get('completed_at')}"
+                      for cr in overlapping_failures
+                  )
+                  raise SystemExit(
+                      f"CI gate verification failed: non-passing '{gate_name}' check-run(s) overlapped "
+                      f"latest passing run (started_at={latest_started}) on {sha}: {summary}."
+                  )
+              print(
+                  f"Verified '{gate_name}' check-run on {sha}: "
+                  f"id={latest.get('id')} conclusion=success completed_at={latest_completed}"
+              )
+
+          if matching_statuses:
+              non_success = [st for st in matching_statuses if st.get("state") != "success"]
+              if non_success:
+                  summary = ", ".join(f"state={st.get('state')!r}" for st in non_success)
+                  raise SystemExit(
+                      f"CI gate verification failed: commit status '{gate_name}' on {sha} is not 'success' ({summary})."
+                  )
+              print(f"Verified '{gate_name}' commit status on {sha}: state=success")
+          PY
+
+      - name: Verify tagged metadata and package release
+        id: package
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
           PKG_NAME=$(python3 -I - "$VERSION" <<'PY'
           from pathlib import Path
           import re
@@ -66,29 +319,849 @@ jobs:
           i = matches[0]
           end = sections[i + 1].start() if i + 1 < len(sections) else len(changelog)
           notes = changelog[sections[i].end():end].strip()
+          if not notes:
+              raise SystemExit(f"CHANGELOG.md section for {version} must not be empty")
           Path(".build").mkdir(exist_ok=True)
           Path(".build/release-notes.md").write_text(notes + "\n", encoding="utf-8")
           print(name)
           PY
           )
-          EPOCH=$(git log -1 --format=%ct "refs/tags/$GITHUB_REF_NAME")
+          TARBALL_NAME="${PKG_NAME}-${VERSION}.tar.gz"
+          EPOCH=$(git log -1 --format=%ct "refs/tags/${TAG}")
+          rm -rf -- .build/dist
           sh tools/package.sh "$PKG_NAME" "$VERSION" "$EPOCH" .build/dist
+
           (cd .build/dist && sha256sum --strict -c SHA256SUMS)
+          python3 -I - "$PKG_NAME" "$TARBALL_NAME" <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          pkg_name = sys.argv[1]
+          tarball_name = sys.argv[2]
+          dist = Path(".build/dist")
+          entries = sorted(p.name for p in dist.iterdir())
+          expected = sorted([tarball_name, "SHA256SUMS"])
+          if entries != expected:
+              raise SystemExit(f"Unexpected files in .build/dist: {entries} (expected {expected})")
+          sums_lines = [
+              line for line in (dist / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+              if line.strip()
+          ]
+          if len(sums_lines) != 1:
+              raise SystemExit(f"External .build/dist/SHA256SUMS must contain 1 entry, got {len(sums_lines)}")
+          match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", sums_lines[0])
+          if not match or match.group(2) != tarball_name:
+              raise SystemExit(f"External .build/dist/SHA256SUMS entry does not match {tarball_name}: {sums_lines[0]!r}")
+          tar_sha = hashlib.sha256((dist / tarball_name).read_bytes()).hexdigest()
+          if tar_sha != match.group(1):
+              raise SystemExit(f"External SHA256SUMS mismatch for {tarball_name}: {tar_sha} != {match.group(1)}")
+          sums_sha = hashlib.sha256((dist / "SHA256SUMS").read_bytes()).hexdigest()
+          notes_sha = hashlib.sha256(Path(".build/release-notes.md").read_bytes()).hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as out:
+              out.write(f"pkg_name={pkg_name}\n")
+              out.write(f"tarball_name={tarball_name}\n")
+              out.write(f"tarball_sha256={tar_sha}\n")
+              out.write(f"sums_sha256={sums_sha}\n")
+              out.write(f"notes_sha256={notes_sha}\n")
+          PY
+
+      - name: Set up V for consumer smoke test
+        if: inputs.run_consumer_smoke
+        uses: vlang/setup-v@663cc08827d1fc0532ee755b4dedbb183c11d06a
+        with:
+          version-file: .v-version
+
+      - name: Run isolated consumer smoke test from packaged tarball
+        if: inputs.run_consumer_smoke
+        shell: bash
+        env:
+          PKG_NAME: ${{ steps.package.outputs.pkg_name }}
+          VERSION: ${{ steps.tag.outputs.version }}
+          TARBALL_NAME: ${{ steps.package.outputs.tarball_name }}
+        run: |
+          SMOKE_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/v-release-smoke.XXXXXX")
+          trap 'rm -rf -- "$SMOKE_DIR"' EXIT
+
+          python3 -I - "$SMOKE_DIR" "$PKG_NAME" "$VERSION" "$TARBALL_NAME" <<'PY'
+          from __future__ import annotations
+
+          import hashlib
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import tarfile
+
+          smoke_dir = Path(sys.argv[1]).resolve()
+          pkg_name = sys.argv[2]
+          version = sys.argv[3]
+          tarball_name = sys.argv[4]
+          repo_dir = Path.cwd().resolve()
+
+          if smoke_dir == repo_dir or repo_dir in smoke_dir.parents:
+              raise SystemExit(f"Smoke directory must be isolated outside repository working tree: {smoke_dir}")
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          # 1. Verify V toolchain version (and commit prefix when reported and pinned).
+          v_bin = shutil.which("v")
+          if not v_bin:
+              raise SystemExit("Consumer smoke test requires 'v' on PATH")
+          expected_v = (repo_dir / ".v-version").read_text(encoding="utf-8").strip()
+          v_out = subprocess.run([v_bin, "version"], text=True, capture_output=True, check=True).stdout.strip()
+          tokens = v_out.split()
+          if len(tokens) < 2 or tokens[0] != "V" or tokens[1] != expected_v:
+              raise SystemExit(f"Reported V version {v_out!r} does not match .v-version {expected_v!r}")
+          v_commit_file = repo_dir / "tools/v-commit"
+          if len(tokens) >= 3:
+              reported_commit = tokens[2]
+              if not re.fullmatch(r"[0-9a-f]{7,40}", reported_commit):
+                  raise SystemExit(f"Malformed commit hash in 'v version' output: {v_out!r}")
+              if v_commit_file.is_file():
+                  pinned_commit = v_commit_file.read_text(encoding="utf-8").strip()
+                  if not pinned_commit.startswith(reported_commit):
+                      raise SystemExit(
+                          f"Reported V commit {reported_commit!r} does not match tools/v-commit {pinned_commit!r}"
+                      )
+              print(f"Verified V toolchain version and commit: {v_out}")
+          else:
+              print(f"Verified V toolchain version: {v_out} (compiler binary did not report a git commit hash)")
+
+          # 2. Copy and verify external SHA256SUMS before extraction.
+          dist_copy = smoke_dir / "dist"
+          dist_copy.mkdir(mode=0o700)
+          tarball_path = dist_copy / tarball_name
+          ext_sums_path = dist_copy / "SHA256SUMS"
+          shutil.copy2(repo_dir / ".build/dist" / tarball_name, tarball_path)
+          shutil.copy2(repo_dir / ".build/dist/SHA256SUMS", ext_sums_path)
+
+          ext_lines = [l for l in ext_sums_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+          if len(ext_lines) != 1:
+              raise SystemExit(f"External SHA256SUMS must have 1 line, got {len(ext_lines)}")
+          ext_match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", ext_lines[0])
+          if not ext_match or ext_match.group(2) != tarball_name:
+              raise SystemExit(f"External SHA256SUMS does not match {tarball_name}: {ext_lines[0]!r}")
+          actual_tar_sha = sha256_file(tarball_path)
+          if actual_tar_sha != ext_match.group(1):
+              raise SystemExit(
+                  f"External SHA256SUMS mismatch for {tarball_name}: {actual_tar_sha} != {ext_match.group(1)}"
+              )
+          print(f"Verified external SHA256SUMS: {tarball_name} ({actual_tar_sha})")
+
+          # 3. Safely validate and extract tarball into isolated extract directory.
+          extract_dir = smoke_dir / "extract"
+          extract_dir.mkdir(mode=0o700)
+          expected_root = f"{pkg_name}-{version}"
+          with tarfile.open(tarball_path, mode="r:gz") as tf:
+              members = tf.getmembers()
+              if not members:
+                  raise SystemExit(f"Archive {tarball_name} is empty")
+              for member in members:
+                  if not (member.isfile() or member.isdir()):
+                      raise SystemExit(
+                          f"Unsupported tar member type in {tarball_name}: {member.name!r} (type={member.type!r})"
+                      )
+                  raw_name = member.name.rstrip("/")
+                  if not raw_name or raw_name.startswith("/"):
+                      raise SystemExit(f"Unsafe absolute or empty tar member path: {member.name!r}")
+                  posix_path = PurePosixPath(raw_name)
+                  if ".." in posix_path.parts or any(part == "" for part in posix_path.parts):
+                      raise SystemExit(f"Unsafe tar member path traversal: {member.name!r}")
+                  if posix_path.parts[0] != expected_root:
+                      raise SystemExit(
+                          f"Tar member {member.name!r} outside expected top-level directory {expected_root!r}"
+                      )
+                  dest = (extract_dir / Path(*posix_path.parts)).resolve()
+                  if dest != extract_dir and extract_dir not in dest.parents:
+                      raise SystemExit(f"Resolved tar destination escapes extract directory: {dest}")
+                  if member.isdir():
+                      dest.mkdir(parents=True, exist_ok=True)
+                  else:
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      src_fh = tf.extractfile(member)
+                      if src_fh is None:
+                          raise SystemExit(f"Could not read regular tar member: {member.name!r}")
+                      with src_fh, dest.open("wb") as out_fh:
+                          shutil.copyfileobj(src_fh, out_fh)
+
+          payload_root = extract_dir / expected_root
+          if not payload_root.is_dir():
+              raise SystemExit(f"Expected extracted root directory missing: {payload_root}")
+
+          # 4. Verify internal SHA256SUMS and file completeness.
+          int_sums_path = payload_root / "SHA256SUMS"
+          if not int_sums_path.is_file():
+              raise SystemExit("Extracted tarball is missing internal SHA256SUMS")
+          int_lines = [l for l in int_sums_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+          if not int_lines:
+              raise SystemExit("Internal SHA256SUMS is empty")
+          listed: dict[str, str] = {}
+          for line in int_lines:
+              m = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", line)
+              if not m:
+                  raise SystemExit(f"Malformed internal SHA256SUMS line: {line!r}")
+              digest, rel_raw = m.groups()
+              rel_norm = rel_raw[2:] if rel_raw.startswith("./") else rel_raw
+              rel_posix = PurePosixPath(rel_norm)
+              if rel_posix.is_absolute() or ".." in rel_posix.parts or rel_norm in ("", ".", "SHA256SUMS"):
+                  raise SystemExit(f"Invalid path in internal SHA256SUMS: {rel_raw!r}")
+              key = rel_posix.as_posix()
+              if key in listed:
+                  raise SystemExit(f"Duplicate path in internal SHA256SUMS: {key!r}")
+              listed[key] = digest
+              target = (payload_root / Path(*rel_posix.parts)).resolve()
+              if payload_root not in target.parents or not target.is_file():
+                  raise SystemExit(f"File listed in internal SHA256SUMS is missing: {key!r}")
+              actual_digest = sha256_file(target)
+              if actual_digest != digest:
+                  raise SystemExit(f"Internal SHA256SUMS mismatch for {key!r}: {actual_digest} != {digest}")
+
+          actual_files = {
+              p.relative_to(payload_root).as_posix()
+              for p in payload_root.rglob("*")
+              if p.is_file() and p != int_sums_path
+          }
+          missing_in_sums = sorted(actual_files - set(listed))
+          if missing_in_sums:
+              raise SystemExit(f"Extracted files missing from internal SHA256SUMS: {missing_in_sums}")
+          print(f"Verified internal SHA256SUMS ({len(listed)} files)")
+
+          # 5. Verify all tracked non-test library .h headers are packaged identically.
+          excluded_roots = {
+              ".git", ".github", ".drift", ".build", ".toolchain", ".vendor",
+              "tools", "dist", "build", "vendor", "docs",
+              "drift_tests", "profiles", "governance", "verifier",
+          }
+          ls_headers = subprocess.run(
+              ["git", "-C", str(repo_dir), "ls-files", "-z", "--", "*.h"],
+              capture_output=True,
+              check=True,
+          ).stdout
+          expected_headers = sorted(
+              rel for raw in ls_headers.split(b"\0") if raw
+              for rel in [raw.decode("utf-8")]
+              if PurePosixPath(rel).parts[0] not in excluded_roots and not rel.endswith("_test.h")
+          )
+          for rel in expected_headers:
+              packaged = payload_root / Path(*PurePosixPath(rel).parts)
+              if not packaged.is_file():
+                  raise SystemExit(f"Required C header missing from release tarball: {rel}")
+              repo_hash = sha256_file(repo_dir / Path(*PurePosixPath(rel).parts))
+              pkg_hash = sha256_file(packaged)
+              if pkg_hash != repo_hash:
+                  raise SystemExit(f"Packaged C header differs from repository file: {rel}")
+          print(f"Verified packaged C headers ({len(expected_headers)}): {expected_headers}")
+
+          # 6. Parse v_deps from .github/workflows/ci.yml using structured YAML parsing.
+          def load_yaml_doc(ci_path: Path) -> dict | None:
+              text = ci_path.read_text(encoding="utf-8")
+              try:
+                  import yaml  # type: ignore[import-not-found]
+                  doc = yaml.safe_load(text)
+                  return doc if isinstance(doc, dict) else {}
+              except ModuleNotFoundError:
+                  pass
+              for py_bin in ("/usr/bin/python3", shutil.which("python3") or ""):
+                  if not py_bin or not Path(py_bin).is_file():
+                      continue
+                  probe = subprocess.run(
+                      [
+                          py_bin, "-c",
+                          "import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))",
+                      ],
+                      input=text,
+                      text=True,
+                      capture_output=True,
+                  )
+                  if probe.returncode == 0 and probe.stdout.strip():
+                      doc = json.loads(probe.stdout)
+                      return doc if isinstance(doc, dict) else {}
+              return None
+
+          def strip_yaml_comment(text: str) -> str:
+              in_single = False
+              in_double = False
+              i = 0
+              while i < len(text):
+                  ch = text[i]
+                  if ch == "'" and not in_double:
+                      if in_single and i + 1 < len(text) and text[i + 1] == "'":
+                          i += 2
+                          continue
+                      in_single = not in_single
+                  elif ch == '"' and not in_single:
+                      if in_double and i > 0 and text[i - 1] == "\\":
+                          i += 1
+                          continue
+                      in_double = not in_double
+                  elif ch == "#" and not in_single and not in_double and (i == 0 or text[i - 1].isspace()):
+                      return text[:i].rstrip()
+                  i += 1
+              return text.rstrip()
+
+          def extract_v_deps_from_yaml_doc(doc: dict, ci_path: Path) -> str:
+              jobs = doc.get("jobs")
+              if not isinstance(jobs, dict):
+                  return ""
+              matches: list[str] = []
+              for job in jobs.values():
+                  if not isinstance(job, dict):
+                      continue
+                  uses = job.get("uses")
+                  if not isinstance(uses, str) or "v-library-ci.yml@" not in uses:
+                      continue
+                  with_block = job.get("with")
+                  if isinstance(with_block, dict) and "v_deps" in with_block:
+                      val = with_block["v_deps"]
+                      if val is None:
+                          matches.append("")
+                      elif isinstance(val, str):
+                          matches.append("".join(val.split()))
+                      else:
+                          raise SystemExit(f"Unsupported non-string v_deps value in {ci_path}: {val!r}")
+              if len(matches) > 1:
+                  raise SystemExit(f"Expected at most one reusable CI job with v_deps in {ci_path}, found {len(matches)}")
+              return matches[0] if matches else ""
+
+          def extract_v_deps_fallback(ci_path: Path) -> str:
+              # Job-scoped fallback when PyYAML is unavailable: scans only inside the
+              # reusable v-library-ci.yml job's with: mapping and fails closed on unknown forms.
+              lines = ci_path.read_text(encoding="utf-8").splitlines()
+              jobs_indent: int | None = None
+              in_reusable_job = False
+              job_indent: int | None = None
+              in_with = False
+              with_indent: int | None = None
+              found: list[str] = []
+              i = 0
+              while i < len(lines):
+                  raw = lines[i]
+                  stripped = raw.strip()
+                  if not stripped or stripped.startswith("#"):
+                      i += 1
+                      continue
+                  indent = len(raw) - len(raw.lstrip(" \t"))
+                  if jobs_indent is None:
+                      if re.fullmatch(r"['\"]?jobs['\"]?\s*:", strip_yaml_comment(stripped)):
+                          jobs_indent = indent
+                      i += 1
+                      continue
+                  if indent <= jobs_indent:
+                      break
+                  if job_indent is None or indent <= job_indent:
+                      job_indent = indent
+                      in_reusable_job = False
+                      in_with = False
+                      with_indent = None
+                      i += 1
+                      continue
+                  cleaned = strip_yaml_comment(stripped)
+                  if re.match(r"^['\"]?uses['\"]?\s*:\s*.*v-library-ci\.yml@", cleaned):
+                      in_reusable_job = True
+                      i += 1
+                      continue
+                  if not in_reusable_job:
+                      i += 1
+                      continue
+                  if not in_with:
+                      m_with = re.match(r"^['\"]?with['\"]?\s*:(.*)$", cleaned)
+                      if m_with:
+                          rest = m_with.group(1).strip()
+                          if rest.startswith("{"):
+                              m_inline = re.search(r"['\"]?v_deps['\"]?\s*:\s*(['\"])(.*?)\1", rest)
+                              if m_inline:
+                                  found.append("".join(m_inline.group(2).split()))
+                              elif "v_deps" in rest:
+                                  raise SystemExit(
+                                      f"Cannot parse inline flow v_deps in {ci_path} without PyYAML; "
+                                      "install python3-yaml or use a block mapping."
+                                  )
+                          else:
+                              in_with = True
+                              with_indent = indent
+                      i += 1
+                      continue
+                  if with_indent is not None and indent <= with_indent:
+                      in_with = False
+                      with_indent = None
+                      continue
+                  m_key = re.match(r"^['\"]?v_deps['\"]?\s*:(.*)$", cleaned)
+                  if not m_key:
+                      i += 1
+                      continue
+                  raw_val = m_key.group(1).strip()
+                  if raw_val in ("|", "|-", "|+", ">", ">-", ">+"):
+                      block: list[str] = []
+                      i += 1
+                      while i < len(lines):
+                          line = lines[i]
+                          if not line.strip():
+                              i += 1
+                              continue
+                          if len(line) - len(line.lstrip(" \t")) <= indent:
+                              break
+                          block.append(line.strip())
+                          i += 1
+                      found.append("".join(block))
+                      continue
+                  parts = [raw_val] if raw_val else []
+                  i += 1
+                  while i < len(lines):
+                      line = lines[i]
+                      if not line.strip() or line.lstrip().startswith("#"):
+                          i += 1
+                          continue
+                      if len(line) - len(line.lstrip(" \t")) <= indent:
+                          break
+                      parts.append(strip_yaml_comment(line.strip()).strip())
+                      i += 1
+                  joined = " ".join(parts).strip()
+                  if len(joined) >= 2 and joined[0] == joined[-1] and joined[0] in ("'", '"'):
+                      quote = joined[0]
+                      joined = joined[1:-1]
+                      if quote == "'":
+                          joined = joined.replace("''", "'")
+                  found.append("".join(joined.split()))
+              if len(found) > 1:
+                  raise SystemExit(f"Expected at most one v_deps entry in {ci_path}, found {len(found)}")
+              return found[0] if found else ""
+
+          def extract_v_deps(ci_path: Path) -> str:
+              if not ci_path.is_file():
+                  return ""
+              doc = load_yaml_doc(ci_path)
+              if doc is not None:
+                  return extract_v_deps_from_yaml_doc(doc, ci_path)
+              return extract_v_deps_fallback(ci_path)
+
+          vmodules_dir = smoke_dir / "vmodules"
+          vmodules_dir.mkdir(mode=0o700)
+          v_deps_raw = extract_v_deps(repo_dir / ".github/workflows/ci.yml")
+          if v_deps_raw:
+              dep_re = re.compile(
+                  r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_./+-]+):([A-Za-z_][A-Za-z0-9_]*)"
+              )
+              seen_mods: set[str] = {pkg_name.lower()}
+              deps: list[tuple[str, str, str]] = []
+              for idx, item in enumerate(v_deps_raw.split(","), start=1):
+                  match = dep_re.fullmatch(item)
+                  if match is None:
+                      raise SystemExit(
+                          f"Invalid v_deps entry at position {idx} in .github/workflows/ci.yml: {item!r}"
+                      )
+                  dep_repo, ref, mod = match.groups()
+                  if mod.lower() in seen_mods:
+                      raise SystemExit(f"Duplicate or self-colliding V module name in v_deps: {mod!r}")
+                  seen_mods.add(mod.lower())
+                  deps.append((dep_repo, ref, mod))
+              for dep_repo, ref, mod in deps:
+                  target = vmodules_dir / mod
+                  url = f"https://github.com/{dep_repo}.git"
+                  is_sha = re.fullmatch(r"[0-9a-fA-F]{40}", ref) is not None
+                  clone = subprocess.run(
+                      ["git", "clone", "--depth", "1", "--branch", ref, "--", url, str(target)],
+                      check=not is_sha,
+                  )
+                  if clone.returncode != 0:
+                      if target.exists():
+                          shutil.rmtree(target)
+                      subprocess.run(["git", "init", str(target)], check=True)
+                      git = ["git", "-C", str(target)]
+                      subprocess.run([*git, "remote", "add", "origin", url], check=True)
+                      subprocess.run([*git, "fetch", "--depth", "1", "origin", ref], check=True)
+                      subprocess.run([*git, "checkout", "--detach", "FETCH_HEAD"], check=True)
+              print(f"Installed {len(deps)} v_deps into isolated VMODULES")
+
+          # 7. Install extracted tarball payload as module and copy examples/basic to a separate consumer dir.
+          mod_dest = vmodules_dir / pkg_name
+          shutil.copytree(payload_root, mod_dest)
+          extracted_basic = payload_root / "examples/basic"
+          if not (extracted_basic / "main.v").is_file():
+              raise SystemExit("Extracted release tarball is missing examples/basic/main.v")
+
+          consumer_dir = smoke_dir / "consumer"
+          consumer_dir.mkdir(mode=0o700)
+          (consumer_dir / "v.mod").write_text("Module { name: 'release_consumer_smoke' }\n", encoding="utf-8")
+          basic_dir = consumer_dir / "basic"
+          shutil.copytree(extracted_basic, basic_dir)
+
+          bin_dir = smoke_dir / "bin"
+          bin_dir.mkdir(mode=0o700)
+          empty_home = smoke_dir / "home"
+          empty_home.mkdir(mode=0o700)
+
+          env = os.environ.copy()
+          env["HOME"] = str(empty_home)
+          env["VMODULES"] = str(vmodules_dir)
+          env["V_C_ERROR_BUG_REPORT_DISABLED"] = "1"
+          for secret_key in ("GH_TOKEN", "GITHUB_TOKEN"):
+              env.pop(secret_key, None)
+
+          # 8. Compile and run examples/basic from isolated consumer dir under default GC and -gc none -cc gcc.
+          gc_bin = bin_dir / "basic_gc"
+          subprocess.run(
+              [v_bin, "-nocache", "-o", str(gc_bin), str(basic_dir)],
+              cwd=consumer_dir,
+              env=env,
+              check=True,
+          )
+          subprocess.run([str(gc_bin)], cwd=consumer_dir, env=env, check=True)
+          print("Consumer smoke test (default GC) passed")
+
+          gcc_bin = bin_dir / "basic_gc_none_gcc"
+          subprocess.run(
+              [v_bin, "-nocache", "-gc", "none", "-cc", "gcc", "-o", str(gcc_bin), str(basic_dir)],
+              cwd=consumer_dir,
+              env=env,
+              check=True,
+          )
+          subprocess.run([str(gcc_bin)], cwd=consumer_dir, env=env, check=True)
+          print("Consumer smoke test (-gc none -cc gcc) passed")
+          PY
+
+      - name: Verify packaged artifacts unchanged after smoke test
+        shell: bash
+        env:
+          TARBALL_NAME: ${{ steps.package.outputs.tarball_name }}
+          EXPECTED_TAR_SHA: ${{ steps.package.outputs.tarball_sha256 }}
+          EXPECTED_SUMS_SHA: ${{ steps.package.outputs.sums_sha256 }}
+          EXPECTED_NOTES_SHA: ${{ steps.package.outputs.notes_sha256 }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+
+          tar_name = os.environ["TARBALL_NAME"]
+          dist = Path(".build/dist")
+          entries = sorted(p.name for p in dist.iterdir())
+          if entries != sorted([tar_name, "SHA256SUMS"]):
+              raise SystemExit(f"Unexpected .build/dist contents after smoke test: {entries}")
+          checks = [
+              (dist / tar_name, os.environ["EXPECTED_TAR_SHA"]),
+              (dist / "SHA256SUMS", os.environ["EXPECTED_SUMS_SHA"]),
+              (Path(".build/release-notes.md"), os.environ["EXPECTED_NOTES_SHA"]),
+          ]
+          for path, expected in checks:
+              actual = hashlib.sha256(path.read_bytes()).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f"Artifact modified during smoke test: {path} ({actual} != {expected})")
+          print("Verified packaged artifacts unchanged after consumer smoke test.")
+          PY
+
+      - name: Upload verified release bundle
+        if: inputs.attest_provenance || inputs.create_release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: |
+            .build/dist/${{ steps.package.outputs.tarball_name }}
+            .build/dist/SHA256SUMS
+            .build/release-notes.md
+          include-hidden-files: true
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [verify-and-package]
+    if: inputs.attest_provenance || inputs.create_release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: .build
+
+      - name: Verify downloaded release bundle digests
+        shell: bash
+        env:
+          TARBALL_NAME: ${{ needs.verify-and-package.outputs.tarball_name }}
+          EXPECTED_TAR_SHA: ${{ needs.verify-and-package.outputs.tarball_sha256 }}
+          EXPECTED_SUMS_SHA: ${{ needs.verify-and-package.outputs.sums_sha256 }}
+          EXPECTED_NOTES_SHA: ${{ needs.verify-and-package.outputs.notes_sha256 }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+
+          tar_name = os.environ["TARBALL_NAME"]
+          dist = Path(".build/dist")
+          entries = sorted(p.name for p in dist.iterdir())
+          if entries != sorted([tar_name, "SHA256SUMS"]):
+              raise SystemExit(f"Unexpected .build/dist contents in publish job: {entries}")
+          checks = [
+              (dist / tar_name, os.environ["EXPECTED_TAR_SHA"]),
+              (dist / "SHA256SUMS", os.environ["EXPECTED_SUMS_SHA"]),
+              (Path(".build/release-notes.md"), os.environ["EXPECTED_NOTES_SHA"]),
+          ]
+          for path, expected in checks:
+              actual = hashlib.sha256(path.read_bytes()).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f"Release bundle digest mismatch for {path}: {actual} != {expected}")
+          print("Verified downloaded release bundle digests match pre-smoke outputs.")
+          PY
+
+      - name: Verify existing release immutability and plan idempotent upload
+        id: release-plan
+        if: inputs.create_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-package.outputs.tag }}
+          TARBALL_NAME: ${{ needs.verify-and-package.outputs.tarball_name }}
+        run: |
+          python3 -I - "$TAG" "$TARBALL_NAME" <<'PY'
+          from __future__ import annotations
+
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          tag = sys.argv[1]
+          tarball_name = sys.argv[2]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+          if not api_base.startswith("https://"):
+              raise SystemExit(f"Unsupported GITHUB_API_URL scheme: {api_base!r}")
+          token = os.environ.get("GH_TOKEN", "").strip()
+          dist = Path(".build/dist")
+          expected_names = [tarball_name, "SHA256SUMS"]
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          local_digests: dict[str, str] = {}
+          for name in expected_names:
+              p = dist / name
+              if not p.is_file():
+                  raise SystemExit(f"Missing packaged artifact: {p}")
+              local_digests[name] = sha256_file(p)
+
+          def next_link(link_header: str | None) -> str | None:
+              if not link_header:
+                  return None
+              for part in link_header.split(","):
+                  m = re.match(r'\s*<([^>]+)>\s*;\s*rel="next"\s*$', part)
+                  if m:
+                      return m.group(1)
+              return None
+
+          def api_get(url: str, *, allow_404: bool = False) -> tuple[object | None, str | None]:
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "v-library-release-workflow",
+              }
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              for attempt in range(3):
+                  req = urllib.request.Request(url, headers=headers)
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          return json.loads(resp.read().decode("utf-8")), resp.headers.get("Link")
+                  except urllib.error.HTTPError as err:
+                      if allow_404 and err.code == 404:
+                          return None, None
+                      body = err.read().decode("utf-8", errors="replace").strip()
+                      if err.code in (500, 502, 503, 504) and attempt < 2:
+                          time.sleep(2 * (attempt + 1))
+                          continue
+                      raise SystemExit(f"GitHub Releases API failed ({err.code}) for {url}: {body or err.reason}")
+                  except OSError as err:
+                      if attempt < 2:
+                          time.sleep(2 * (attempt + 1))
+                          continue
+                      raise SystemExit(f"GitHub Releases API network error for {url}: {err}")
+              raise SystemExit(f"GitHub Releases API failed for {url}")
+
+          def find_existing_release() -> dict | None:
+              tagged_url = f"{api_base}/repos/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
+              rel, _ = api_get(tagged_url, allow_404=True)
+              if isinstance(rel, dict):
+                  return rel
+              # Also check draft releases via REST pagination and gh CLI (handles pending draft tags).
+              url: str | None = f"{api_base}/repos/{repo}/releases?per_page=100"
+              matches: list[dict] = []
+              pages = 0
+              while url is not None:
+                  pages += 1
+                  if pages > 20:
+                      raise SystemExit("Exceeded pagination cap while scanning existing releases")
+                  batch, link = api_get(url)
+                  if not isinstance(batch, list):
+                      raise SystemExit(f"Unexpected releases list response from {url}")
+                  for item in batch:
+                      if isinstance(item, dict) and item.get("tag_name") == tag:
+                          matches.append(item)
+                  nxt = next_link(link)
+                  if nxt is not None and not nxt.startswith(api_base + "/"):
+                      raise SystemExit(f"Refusing to follow cross-origin pagination link: {nxt}")
+                  url = nxt
+              if len(matches) > 1:
+                  raise SystemExit(f"Found multiple existing releases for tag {tag}; refusing ambiguous upload")
+              if matches:
+                  return matches[0]
+              # Fallback check via gh release view for GraphQL-only draft tag records.
+              gh_probe = subprocess.run(
+                  ["gh", "release", "view", tag, "--repo", repo, "--json", "isDraft,tagName,url"],
+                  text=True,
+                  capture_output=True,
+              )
+              if gh_probe.returncode == 0 and gh_probe.stdout.strip():
+                  info = json.loads(gh_probe.stdout)
+                  if info.get("isDraft"):
+                      return {"draft": True, "id": "draft", "html_url": info.get("url", "")}
+                  return None
+              stderr_low = gh_probe.stderr.strip().lower()
+              if "release not found" in stderr_low:
+                  return None
+              raise SystemExit(
+                  f"gh release view probe failed for {repo}@{tag} (exit {gh_probe.returncode}): "
+                  f"{gh_probe.stderr.strip() or gh_probe.stdout.strip()}"
+              )
+
+          def emit(exists: bool, uploads: list[str]) -> None:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as out:
+                  out.write(f"release_exists={'true' if exists else 'false'}\n")
+                  out.write(f"upload_assets={','.join(uploads)}\n")
+
+          release = find_existing_release()
+          if release is None:
+              print(f"No existing GitHub Release for {tag}; will create new published release.")
+              emit(False, expected_names)
+              raise SystemExit(0)
+
+          if release.get("draft"):
+              raise SystemExit(
+                  f"Found an unpublished draft GitHub Release for tag {tag} "
+                  f"(id={release.get('id')}, url={release.get('html_url', '')}). "
+                  "Refusing to silently upload assets to an unpublished draft. "
+                  "Inspect and delete the incomplete draft (or publish it manually), then re-run this workflow."
+              )
+
+          existing_assets = {
+              a["name"]: a for a in release.get("assets", []) if isinstance(a, dict) and "name" in a
+          }
+          missing_assets: list[str] = []
+          with tempfile.TemporaryDirectory(prefix="v-release-verify-") as tmp_str:
+              tmp_dir = Path(tmp_str)
+              for name in expected_names:
+                  asset = existing_assets.get(name)
+                  if asset is None:
+                      missing_assets.append(name)
+                      continue
+                  downloaded = tmp_dir / name
+                  subprocess.run(
+                      [
+                          "gh", "release", "download", tag,
+                          "--repo", repo,
+                          "--pattern", name,
+                          "--output", str(downloaded),
+                      ],
+                      check=True,
+                  )
+                  published_sha = sha256_file(downloaded)
+                  api_digest = asset.get("digest") or ""
+                  if api_digest.startswith("sha256:"):
+                      declared = api_digest.split(":", 1)[1]
+                      if declared != published_sha:
+                          raise SystemExit(
+                              f"Downloaded asset {name!r} SHA-256 ({published_sha}) disagrees with "
+                              f"GitHub API digest ({declared})."
+                          )
+                  if published_sha != local_digests[name]:
+                      raise SystemExit(
+                          f"Release immutability violation for tag {tag}: published asset {name!r} has "
+                          f"SHA-256 {published_sha}, but newly packaged artifact has SHA-256 {local_digests[name]} "
+                          "(either the published asset differs or the rebuild was non-reproducible). "
+                          "Refusing to overwrite an existing release asset."
+                      )
+                  print(f"Existing release asset {name!r} matches SHA-256 {published_sha}; skipping re-upload.")
+
+          emit(True, missing_assets)
+          PY
+
       - name: Attest build provenance
         if: inputs.attest_provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: '.build/dist/*'
+
       - name: Publish GitHub Release
         if: inputs.create_release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-package.outputs.tag }}
+          TARBALL_NAME: ${{ needs.verify-and-package.outputs.tarball_name }}
+          RELEASE_EXISTS: ${{ steps.release-plan.outputs.release_exists }}
+          UPLOAD_ASSETS: ${{ steps.release-plan.outputs.upload_assets }}
         run: |
-          TAG="$GITHUB_REF_NAME"
-          if gh release view "$TAG" > /dev/null; then
-            gh release upload "$TAG" .build/dist/*.tar.gz .build/dist/SHA256SUMS --clobber
+          if [[ "$RELEASE_EXISTS" == false ]]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "${GITHUB_REPOSITORY} ${TAG}" \
+              --notes-file .build/release-notes.md \
+              -- ".build/dist/${TARBALL_NAME}" ".build/dist/SHA256SUMS"
+          elif [[ -z "$UPLOAD_ASSETS" ]]; then
+            echo "Release ${TAG} already contains all expected assets with identical SHA-256 digests; skipping upload."
           else
-            gh release create "$TAG" --verify-tag --title "${GITHUB_REPOSITORY} ${TAG}" \
-              --notes-file .build/release-notes.md .build/dist/*.tar.gz .build/dist/SHA256SUMS
+            IFS=',' read -r -a names <<< "$UPLOAD_ASSETS"
+            files=()
+            for name in "${names[@]}"; do
+              files+=(".build/dist/${name}")
+            done
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" -- "${files[@]}"
           fi
+
+          # Post-verify the release is published (not draft) and holds all expected assets.
+          verify_json=$(mktemp "${RUNNER_TEMP:-/tmp}/v-release-view.XXXXXX")
+          trap 'rm -f -- "$verify_json"' EXIT
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$verify_json"
+          python3 -I - "$verify_json" "$TAG" "$TARBALL_NAME" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          info = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          tag, tarball_name = sys.argv[2], sys.argv[3]
+          if info.get("isDraft"):
+              raise SystemExit(f"Release {tag} is still a draft after publish step")
+          present = {a["name"] for a in info.get("assets", []) if isinstance(a, dict) and "name" in a}
+          required = {tarball_name, "SHA256SUMS"}
+          missing = sorted(required - present)
+          if missing:
+              raise SystemExit(f"Published release {tag} is missing required assets: {missing}")
+          print(f"Confirmed published release {tag} with assets: {sorted(required)}")
+          PY

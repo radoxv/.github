@@ -60,3 +60,139 @@ directory V imports. CI installs them into
 `~/.vmodules` on Ubuntu and Windows without changing `VMODULES`. If your
 Makefile overrides the module search path, make sure it still searches
 `~/.vmodules`. Omit `v_deps` to skip installation.
+
+## Reusable V library release
+
+Call [`v-library-release.yml`](.github/workflows/v-library-release.yml) on
+semver tags (`v*.*.*`) to package, verify, attest, and publish a library
+release:
+
+```yaml
+name: Release
+'on':
+  push:
+    tags:
+      - 'v*.*.*'
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    uses: radoxv/.github/.github/workflows/v-library-release.yml@<full-commit-sha> # v1.0.4
+```
+
+Before attesting provenance or publishing assets, the release workflow runs a
+read-only `verify-and-package` job (`permissions: contents: read`) before
+handing off SHA-256-verified artifacts to the `publish` job, enforcing three
+integrity gates by default:
+
+1. **Tagged commit CI gate (`require_ci_gate: true`):** resolves the tag's
+   commit SHA and checks via GitHub API that `ci / ci-gate` completed with
+   `success` (check-run or commit status) on that exact commit with no
+   in-progress or overlapping failing runs. Wait for `ci / ci-gate` to turn
+   green on the commit before pushing the tag (or re-run the release workflow
+   after CI completes); set `require_ci_gate: false` only for an explicit
+   opt-out. Public repositories work with the three write permissions shown
+   above; private repositories (or callers wishing to avoid anonymous API quota
+   for check-runs) should also grant `checks: read` and `statuses: read`.
+2. **Isolated tarball consumer smoke test (`run_consumer_smoke: true`):**
+   verifies external `.build/dist/SHA256SUMS`, safely extracts the packaged
+   tarball into a clean temporary directory outside the repository working tree
+   (inside the read-only job), verifies internal `SHA256SUMS` and packaged C
+   headers (`*.h`), installs `v_deps` declared in `.github/workflows/ci.yml`
+   into an isolated `VMODULES` directory, compiles and executes
+   `examples/basic` from the extracted module under both default GC and
+   `-gc none -cc gcc`, and verifies that `.build/dist/*` digests did not change
+   before attestation.
+3. **Immutable idempotent release upload:** never uses `--clobber`. If an
+   unpublished draft release exists for the tag, the workflow fails closed with
+   recovery instructions rather than silently uploading to an unpublished draft.
+   If a published GitHub Release already exists for the tag, each already
+   published expected asset is downloaded and compared by SHA-256 against
+   `.build/dist/` — a digest mismatch fails closed, matching assets are skipped,
+   and only missing assets are uploaded, followed by a post-publish check
+   confirming the release is published with all required assets.
+
+## Ecosystem Bill of Materials (BOM) and clean-room smoke test
+
+[`ecosystem/versions.json`](ecosystem/versions.json) publishes a
+machine-readable Bill of Materials for released `radoxv` V libraries:
+`repo`, `module`, `tag`, `commit_sha`, `v_version`, `v_commit`, `tarball`,
+`tarball_sha256`, direct `dependencies`, `slsa_attested`, and `provenance`.
+
+### Provenance transparency
+
+Releases published through the shared `v-library-release.yml` workflow include
+GitHub Actions SLSA v1 build provenance attestations (`slsa-github-actions`).
+Eight historical releases are retained without retroactive re-tagging:
+
+- 7 releases published prior to shared `v-library-release.yml` adoption
+  (`check@v0.1.0`, `codec@v0.1.1`, `collections@v0.1.1`, `memory@v0.1.1`,
+  `observe@v0.1.0`, `state@v0.1.0`, `tasks@v0.1.1` — `pre-release-workflow`).
+- 1 release (`kernels@v0.2.1` — `manual-reproducible-upload`) whose initial
+  automated workflow failed on dated `CHANGELOG.md` headings prior to
+  `v-library-release.yml@v1.0.2` and whose assets were uploaded from
+  `tools/package.sh`.
+
+Every release tarball SHA-256 digest is pinned in `ecosystem/versions.json` and
+verifiable against reproducible builds from `tools/package.sh`.
+
+### Verification and isolated bootstrap
+
+Both tools use only the Python 3 standard library and read all policy data from
+explicit CLI arguments (`--online` requires `GH_TOKEN` or `GITHUB_TOKEN` to
+stay within GitHub API rate limits):
+
+```sh
+# Offline schema, provenance policy, and acyclic DAG check:
+python3 tools/verify_bom.py verify --bom ecosystem/versions.json
+
+# Live verification of tags, releases, tarball byte SHA-256, v.mod, and SLSA v1 provenance metadata:
+GH_TOKEN="$(gh auth token)" python3 tools/verify_bom.py verify \
+  --bom ecosystem/versions.json \
+  --online \
+  --verify-tarballs \
+  --check-attestations \
+  --check-latest
+
+# Install verified release tarballs (and transitive dependencies) into a dedicated VMODULES directory:
+python3 tools/bootstrap_vmodules.py \
+  --bom ecosystem/versions.json \
+  --dest ./.vmodules-radoxv \
+  --modules storage query \
+  --source tarball \
+  --verify-v
+
+# Compile against the bootstrapped directory without touching ~/.vmodules:
+VMODULES="$PWD/.vmodules-radoxv" v run your_app.v
+```
+
+`tools/verify_bom.py --check-attestations` validates the SLSA v1 provenance
+DSSE payload metadata returned by the GitHub Attestations API (predicate type,
+subject name and SHA-256, repository, tag ref, commit SHA, and builder workflow
+prefix). For full offline/Sigstore cryptographic signature verification of an
+attested tarball, run `gh attestation verify <tarball> --repo <owner/repo> --signer-workflow radoxv/.github/.github/workflows/v-library-release.yml`.
+
+Use `--all` instead of `--modules ...` to install every library in the BOM, or
+`--source git` to check out exact verified commit SHAs instead of release
+tarballs. Pass `--clean` **only** on a disposable directory or ephemeral CI
+runner: it removes all existing files in `--dest` before installing.
+
+When a new library release is published, refresh the BOM from live GitHub
+releases with:
+
+```sh
+GH_TOKEN="$(gh auth token)" python3 tools/verify_bom.py generate \
+  --policy ecosystem/versions.json \
+  --discover-org \
+  --exclude .github \
+  --out ecosystem/versions.json
+```
+
+[`.github/workflows/clean-room-smoke.yml`](.github/workflows/clean-room-smoke.yml)
+runs weekly and on `workflow_dispatch` with `contents: read` to verify the BOM
+online (including tarball byte hashes, SLSA v1 provenance metadata, and latest
+release checks) and bootstrap, compile, and execute four clean-room consumer
+verticals (`base`, `storage`+`query`, `tensor`+`linalg`+`science`, and `ai`)
+under both default GC and `-gc none -cc gcc`.

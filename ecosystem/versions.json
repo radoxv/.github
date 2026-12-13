@@ -1,0 +1,640 @@
+{
+  "schema_version": 1,
+  "organization": "radoxv",
+  "host": "https://github.com",
+  "api_url": "https://api.github.com",
+  "toolchain": {
+    "v_version": "0.5.3",
+    "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af"
+  },
+  "provenance_notes": {
+    "attested_category": "slsa-github-actions",
+    "slsa_predicate_type": "https://slsa.dev/provenance/v1",
+    "trusted_builder_prefix": "https://github.com/radoxv/.github/.github/workflows/v-library-release.yml@",
+    "summary": "Releases published through the shared v-library-release.yml workflow carry GitHub Actions SLSA v1 build provenance attestations (slsa-github-actions). Historical releases published prior to shared release-workflow adoption (pre-release-workflow) or uploaded manually from tools/package.sh before v-library-release.yml@v1.0.2 fixed dated CHANGELOG.md headings (manual-reproducible-upload) are retained without retroactive re-tagging; every tarball SHA-256 digest is pinned in libraries and verifiable via reproducible rebuilds from tools/package.sh.",
+    "categories": {
+      "slsa-github-actions": "Published by reusable v-library-release.yml with GitHub Actions SLSA v1 build provenance attestation.",
+      "pre-release-workflow": "Historical release published prior to shared v-library-release.yml adoption; tag and tarball digest preserved without retroactive re-tagging.",
+      "manual-reproducible-upload": "Historical release whose initial automated workflow failed on dated CHANGELOG.md headings prior to v-library-release.yml@v1.0.2; assets uploaded from tools/package.sh without retroactive re-tagging."
+    }
+  },
+  "libraries": [
+    {
+      "repo": "radoxv/ai",
+      "module": "ai",
+      "tag": "v0.1.0",
+      "commit_sha": "e9827e119f406ee6b1cc4dbee0e1a68e43c473a8",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "ai-0.1.0.tar.gz",
+      "tarball_sha256": "d37ef9646b735346fa81da0233fe4bb704250fe7c46c10e289877ed329de79ca",
+      "dependencies": [
+        "app",
+        "base",
+        "codec",
+        "collections",
+        "compute",
+        "embedded",
+        "inspect",
+        "kernels",
+        "linalg",
+        "memory",
+        "observe",
+        "search",
+        "security",
+        "state",
+        "storage",
+        "tensor"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/app",
+      "module": "app",
+      "tag": "v0.1.0",
+      "commit_sha": "8834901f660d4550ca9b217803ca0e2b8fc88bd3",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "app-0.1.0.tar.gz",
+      "tarball_sha256": "a40314e027d2ddad8f38026a70f5646bf01c540d714449e11ca2ff212ea365a5",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "flow",
+        "inspect",
+        "kernels",
+        "memory",
+        "observe",
+        "search",
+        "security",
+        "state"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/base",
+      "module": "base",
+      "tag": "v0.2.3",
+      "commit_sha": "fd4f500dda542cd3af307091273f76f0a8151b66",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "base-0.2.3.tar.gz",
+      "tarball_sha256": "17f304b4bbb2ea3d5e1e7639d126c85214bc8e787d53cd6099afb1fcc4e2b15d",
+      "dependencies": [],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/bench",
+      "module": "bench",
+      "tag": "v0.1.1",
+      "commit_sha": "2120fae40a9eb71695ee66e42b303fd0271829a0",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "bench-0.1.1.tar.gz",
+      "tarball_sha256": "dbc10069e897b48236338856760ad5282e89c38a36b0c3fc3c2a0f216c704637",
+      "dependencies": [
+        "base",
+        "check",
+        "kernels",
+        "memory"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/check",
+      "module": "check",
+      "tag": "v0.1.0",
+      "commit_sha": "947d10c6c112789d5805f5b0d79a6dec7a9b64d8",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "check-0.1.0.tar.gz",
+      "tarball_sha256": "be68843dfde43edb1b451f14cf03e9b16fec9defa431b2ae04e842151076bea2",
+      "dependencies": [
+        "base",
+        "kernels",
+        "memory",
+        "tasks"
+      ],
+      "slsa_attested": false,
+      "provenance": "pre-release-workflow"
+    },
+    {
+      "repo": "radoxv/codec",
+      "module": "codec",
+      "tag": "v0.1.1",
+      "commit_sha": "4f0def72831f87ab26d8b68724c7f4f93cd5c173",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "codec-0.1.1.tar.gz",
+      "tarball_sha256": "ae45b445d39ebf077306c8d0df98a40e549d5d343fec489af325f697c5d7ae90",
+      "dependencies": [
+        "base",
+        "kernels",
+        "memory"
+      ],
+      "slsa_attested": false,
+      "provenance": "pre-release-workflow"
+    },
+    {
+      "repo": "radoxv/collections",
+      "module": "collections",
+      "tag": "v0.1.1",
+      "commit_sha": "59efc4dfde156f0ff52ca2d89a60377faaa49235",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "collections-0.1.1.tar.gz",
+      "tarball_sha256": "1b5667bb469696e868a56c93fbda3760000b5dacc1429cd207349f333e479a05",
+      "dependencies": [
+        "base",
+        "memory"
+      ],
+      "slsa_attested": false,
+      "provenance": "pre-release-workflow"
+    },
+    {
+      "repo": "radoxv/compute",
+      "module": "compute",
+      "tag": "v0.1.0",
+      "commit_sha": "b3b071292116b55a69a0923e6a3de026035fa3a6",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "compute-0.1.0.tar.gz",
+      "tarball_sha256": "02265b03920433d63acbd59351b41bc1679141b33a0ad07625c9704424a8d826",
+      "dependencies": [
+        "base",
+        "kernels",
+        "memory",
+        "tensor"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/embedded",
+      "module": "embedded",
+      "tag": "v0.1.0",
+      "commit_sha": "f1807041f733d1fea324adeb3bef7208b1a0955f",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "embedded-0.1.0.tar.gz",
+      "tarball_sha256": "5a8077854b7a86b53b229bce672c7c6e94f807d52b46aaed578c6bd545d99683",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "kernels",
+        "memory",
+        "storage",
+        "tasks"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/energy",
+      "module": "energy",
+      "tag": "v0.1.0",
+      "commit_sha": "bcabd20c388a7bff9985576fd9c2ead7e77a3209",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "energy-0.1.0.tar.gz",
+      "tarball_sha256": "a525cffa2bfdc635279fe70c7ac8b4b2501026ac7b0f5ac20a94a499d70fc6f7",
+      "dependencies": [
+        "base",
+        "bench",
+        "check",
+        "embedded",
+        "flow",
+        "kernels",
+        "linalg",
+        "observe",
+        "security",
+        "tasks"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/flow",
+      "module": "flow",
+      "tag": "v0.1.2",
+      "commit_sha": "b0bc0845918cb08ee44abca0ca7631fc165810d7",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "flow-0.1.2.tar.gz",
+      "tarball_sha256": "d58748c4e250ec0305d42d96397b4889c37235845f98f74c29c7a3d6f5696ec5",
+      "dependencies": [
+        "base",
+        "collections",
+        "kernels",
+        "memory",
+        "storage",
+        "tasks"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/geometry",
+      "module": "geometry",
+      "tag": "v0.1.0",
+      "commit_sha": "50ab5d8c8b2b97d2e0456896343e528d749360a7",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "geometry-0.1.0.tar.gz",
+      "tarball_sha256": "8295738176908b1b1256edef6ed633fdbc5859680ebe4a8f100b674d32c3904d",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "kernels",
+        "memory"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/inspect",
+      "module": "inspect",
+      "tag": "v0.1.1",
+      "commit_sha": "4e732b1c2fa92f91b86a4d51b01a9af65a3c6afb",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "inspect-0.1.1.tar.gz",
+      "tarball_sha256": "6069ce364a3db4f6736a9ab45976caf31b5679d4696b6cf71c72291219477d8d",
+      "dependencies": [
+        "base",
+        "bench",
+        "codec",
+        "kernels",
+        "memory",
+        "state"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/iot",
+      "module": "iot",
+      "tag": "v0.1.0",
+      "commit_sha": "8a8da554e40f767df5203a1c3a3e52d1d97f20ab",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "iot-0.1.0.tar.gz",
+      "tarball_sha256": "0b71dce8afc8b977d071c19cd823294467432843d15c04c89522d122b4c854e2",
+      "dependencies": [
+        "base",
+        "codec",
+        "flow",
+        "inspect",
+        "memory",
+        "observations",
+        "observe",
+        "security",
+        "state",
+        "storage",
+        "syncdata",
+        "wire"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/kernels",
+      "module": "kernels",
+      "tag": "v0.2.1",
+      "commit_sha": "01c05447481e3d8d6dd41fda8a57ccf8fec90bea",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "kernels-0.2.1.tar.gz",
+      "tarball_sha256": "bb292c6ba0b72916504926593fff985f504fae348546dc3ce5c93f3f40b5a10c",
+      "dependencies": [
+        "base",
+        "memory"
+      ],
+      "slsa_attested": false,
+      "provenance": "manual-reproducible-upload"
+    },
+    {
+      "repo": "radoxv/linalg",
+      "module": "linalg",
+      "tag": "v0.1.0",
+      "commit_sha": "788b4577bae27bd057e56a4e468f61779249ea34",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "linalg-0.1.0.tar.gz",
+      "tarball_sha256": "3f64bdb8e047ea856d563f7e6e5c5780fdf80d9a31a7b2b01f85c66e977e46f0",
+      "dependencies": [
+        "base",
+        "kernels",
+        "memory",
+        "tensor"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/memory",
+      "module": "memory",
+      "tag": "v0.1.1",
+      "commit_sha": "edbffbd47bdba31a1bad47d8ad7fa3838a23de53",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "memory-0.1.1.tar.gz",
+      "tarball_sha256": "9970755d7ed4abc30ff3c8bbe1a42d068d77b74e25ab4fb231cf1a40e73d01a6",
+      "dependencies": [
+        "base"
+      ],
+      "slsa_attested": false,
+      "provenance": "pre-release-workflow"
+    },
+    {
+      "repo": "radoxv/observations",
+      "module": "observations",
+      "tag": "v0.1.0",
+      "commit_sha": "570b9d769d0736a10b41548af746c72940520abf",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "observations-0.1.0.tar.gz",
+      "tarball_sha256": "2cc63300a6ce78c0c7d358fc59ef14fdf727432b4682043a91a7d38600b9ba35",
+      "dependencies": [
+        "base",
+        "kernels"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/observe",
+      "module": "observe",
+      "tag": "v0.1.0",
+      "commit_sha": "b7fd9651841622ede3269cee19b2e3e10a15f16a",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "observe-0.1.0.tar.gz",
+      "tarball_sha256": "37c8919da29431b12b54a13d59e2c039eadea90cefdadaa767ee00cf8e1e5a90",
+      "dependencies": [
+        "base"
+      ],
+      "slsa_attested": false,
+      "provenance": "pre-release-workflow"
+    },
+    {
+      "repo": "radoxv/quantum",
+      "module": "quantum",
+      "tag": "v0.1.0",
+      "commit_sha": "ab15ee7d8a333dd4e824516c6aea254ce6c4bc39",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "quantum-0.1.0.tar.gz",
+      "tarball_sha256": "19608e203603ebb59638244cc9bbf6b2b00930a76172f3af51066d0c4ec34ef3",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "kernels",
+        "linalg",
+        "memory",
+        "observe",
+        "security",
+        "tensor",
+        "wire"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/query",
+      "module": "query",
+      "tag": "v0.1.0",
+      "commit_sha": "f0ca709e4879c5fd2e962aa05b662256c58afefa",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "query-0.1.0.tar.gz",
+      "tarball_sha256": "1463dba065128d03bd9af933de7cbbc8f79f4e2689a04451c92f6fb472765d94",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "flow",
+        "kernels",
+        "memory"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/science",
+      "module": "science",
+      "tag": "v0.1.0",
+      "commit_sha": "db5921100777337733b9698ee4679013d1e904a3",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "science-0.1.0.tar.gz",
+      "tarball_sha256": "2ad2188142ce456bdf2c9ee60571b2fd25c282585dd1bd96675417ea55049515",
+      "dependencies": [
+        "base",
+        "collections",
+        "inspect",
+        "kernels",
+        "linalg",
+        "memory",
+        "observe",
+        "tensor"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/search",
+      "module": "search",
+      "tag": "v0.1.0",
+      "commit_sha": "90b2939e561521e0a18c4313e52897a3398f8ba9",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "search-0.1.0.tar.gz",
+      "tarball_sha256": "dabb4c85fd94ce259833201c1a29e64ccc3f4d9a154cfc584aeb361da923f0cf",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "kernels",
+        "memory",
+        "storage",
+        "tasks"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/security",
+      "module": "security",
+      "tag": "v0.1.0",
+      "commit_sha": "f0e5bfd15f762877390f8ae4e95539d2c432745a",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "security-0.1.0.tar.gz",
+      "tarball_sha256": "bfddcf19b7a650db48fcc1748adb159212faddd9b3671e5c9c0fd28985a1cf78",
+      "dependencies": [
+        "base",
+        "codec",
+        "inspect",
+        "kernels",
+        "memory",
+        "observe",
+        "storage"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/simulation",
+      "module": "simulation",
+      "tag": "v0.1.0",
+      "commit_sha": "b47146dd1652998b4e9d013bfb876a8cf3fcda5f",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "simulation-0.1.0.tar.gz",
+      "tarball_sha256": "649cb8954f9f51b4e9b6ea65c33de3a44bd029803798221c99af02697dd92521",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "kernels",
+        "memory",
+        "state",
+        "storage",
+        "tasks"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/state",
+      "module": "state",
+      "tag": "v0.1.0",
+      "commit_sha": "f19b09ee76338079836f317a8aaee2579c4c7651",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "state-0.1.0.tar.gz",
+      "tarball_sha256": "db58ee1d73079678f8d604a7588679c196f93ecc83d47d84bcafc3a6c4bdf723",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "kernels",
+        "memory",
+        "storage",
+        "tasks"
+      ],
+      "slsa_attested": false,
+      "provenance": "pre-release-workflow"
+    },
+    {
+      "repo": "radoxv/storage",
+      "module": "storage",
+      "tag": "v0.1.4",
+      "commit_sha": "ca642182d2b7c08c00e0f8509d2d4ef3456f9010",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "storage-0.1.4.tar.gz",
+      "tarball_sha256": "bc4670270f3c5f0e188a6d875864160d978257374c82528cf2d3335467ce1d34",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "kernels",
+        "memory",
+        "tasks"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/syncdata",
+      "module": "syncdata",
+      "tag": "v0.1.0",
+      "commit_sha": "2804a9e65fc3e3330a49c14708b34fc1ad25579d",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "syncdata-0.1.0.tar.gz",
+      "tarball_sha256": "7ee4fd16d3e4e8d6849e91510e042b9f87d88ee7afe0ea1f6d42eef8d92f4095",
+      "dependencies": [
+        "base",
+        "codec",
+        "collections",
+        "inspect",
+        "kernels",
+        "memory",
+        "security",
+        "simulation",
+        "state",
+        "storage"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/tasks",
+      "module": "tasks",
+      "tag": "v0.1.1",
+      "commit_sha": "b95079bd84c17566281faae0f72009ad2dce7af2",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "tasks-0.1.1.tar.gz",
+      "tarball_sha256": "9c8e57727fc98cb5566e5fca4f6eb48268ad72854f26f6a2f56a97cc60f60829",
+      "dependencies": [
+        "base",
+        "collections",
+        "memory"
+      ],
+      "slsa_attested": false,
+      "provenance": "pre-release-workflow"
+    },
+    {
+      "repo": "radoxv/tensor",
+      "module": "tensor",
+      "tag": "v0.1.0",
+      "commit_sha": "fa6e9098f2a40ac8ae8b3a89a4ee7cc0d0278eee",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "tensor-0.1.0.tar.gz",
+      "tarball_sha256": "affd57482c7616fc823abd307d1639038997c5a68c23476e6e22bd2b5521f70f",
+      "dependencies": [
+        "base",
+        "kernels",
+        "memory"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/wire",
+      "module": "wire",
+      "tag": "v0.1.0",
+      "commit_sha": "e6bd91ac30e5dcb9d620e97b7e3d7be6ec9303c6",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "wire-0.1.0.tar.gz",
+      "tarball_sha256": "4800f92c470c09319f755b87c71bb30c038bf9c566b978ecb9b200dfb1eec121",
+      "dependencies": [
+        "base",
+        "codec",
+        "embedded",
+        "flow",
+        "inspect",
+        "memory",
+        "observe",
+        "security",
+        "tasks"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    }
+  ]
+}

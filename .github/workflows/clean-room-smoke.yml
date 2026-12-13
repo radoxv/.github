@@ -1,0 +1,368 @@
+name: Clean-room BOM smoke test
+
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  V_C_ERROR_BUG_REPORT_DISABLED: "1"
+
+jobs:
+  verify-bom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      v_version: ${{ steps.bom.outputs.v_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Verify ecosystem BOM against live releases, tarballs, and SLSA provenance
+        id: bom
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/verify_bom.py verify \
+            --bom ecosystem/versions.json \
+            --online \
+            --verify-tarballs \
+            --check-attestations \
+            --check-latest
+          V_VERSION=$(python3 -I - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(Path("ecosystem/versions.json").read_text(encoding="utf-8"))
+          print(data["toolchain"]["v_version"])
+          PY
+          )
+          printf 'v_version=%s\n' "$V_VERSION" >> "$GITHUB_OUTPUT"
+
+  smoke:
+    needs: [verify-bom]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: base
+            modules: base
+          - name: storage-query
+            modules: storage query
+          - name: tensor-linalg-science
+            modules: tensor linalg science
+          - name: ai
+            modules: ai
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: vlang/setup-v@663cc08827d1fc0532ee755b4dedbb183c11d06a
+        with:
+          version: ${{ needs.verify-bom.outputs.v_version }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Bootstrap verified modules from BOM into clean ~/.vmodules
+        shell: bash
+        env:
+          VERTICAL_MODULES: ${{ matrix.modules }}
+        run: |
+          rm -rf -- "$HOME/.vmodules"
+          read -r -a mods <<< "$VERTICAL_MODULES"
+          python3 tools/bootstrap_vmodules.py \
+            --bom ecosystem/versions.json \
+            --dest "$HOME/.vmodules" \
+            --modules "${mods[@]}" \
+            --source tarball \
+            --clean \
+            --verify-v
+      - name: Compile and run clean-room consumer vertical
+        shell: bash
+        env:
+          VERTICAL_NAME: ${{ matrix.name }}
+          VERTICAL_MODULES: ${{ matrix.modules }}
+        run: |
+          WORK_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/clean-room-${VERTICAL_NAME}.XXXXXX")
+          trap 'rm -rf -- "$WORK_DIR"' EXIT
+          mkdir -p -- "$WORK_DIR/bin"
+
+          run_consumer() {
+            local label="$1"
+            local src_dir="$2"
+            local gc_bin="$WORK_DIR/bin/${label}_gc"
+            local gcc_bin="$WORK_DIR/bin/${label}_gc_none_gcc"
+
+            echo "=== [${VERTICAL_NAME}] ${label} (default GC) ==="
+            (cd "$src_dir" && VMODULES="$HOME/.vmodules" v -nocache -o "$gc_bin" .)
+            "$gc_bin"
+
+            echo "=== [${VERTICAL_NAME}] ${label} (-gc none -cc gcc) ==="
+            (cd "$src_dir" && VMODULES="$HOME/.vmodules" v -nocache -gc none -cc gcc -o "$gcc_bin" .)
+            "$gcc_bin"
+          }
+
+          # 1. Run each selected module's packaged examples/basic as an external consumer.
+          read -r -a mods <<< "$VERTICAL_MODULES"
+          for mod in "${mods[@]}"; do
+            ex_src="$HOME/.vmodules/${mod}/examples/basic"
+            if [[ ! -f "${ex_src}/main.v" ]]; then
+              echo "Missing packaged examples/basic/main.v for module ${mod}" >&2
+              exit 1
+            fi
+            consumer="$WORK_DIR/example_${mod}"
+            mkdir -p -- "$consumer"
+            printf "Module { name: 'smoke_%s' }\n" "$mod" > "$consumer/v.mod"
+            cp -r -- "${ex_src}/." "$consumer/"
+            run_consumer "example_${mod}" "$consumer"
+          done
+
+          # 2. Run cross-library integration consumers for multi-module verticals.
+          if [[ "$VERTICAL_NAME" == storage-query ]]; then
+            combo="$WORK_DIR/combo_storage_query"
+            mkdir -p -- "$combo"
+            printf "Module { name: 'combo_storage_query' }\n" > "$combo/v.mod"
+            cat > "$combo/main.v" <<'VEOF'
+          module main
+
+          import base.context as bctx
+          import base.errors
+          import codec.schema
+          import collections.hash
+          import query
+          import query.columnar
+          import storage
+
+          fn run() ! {
+          	mut st := storage.open_memory(storage.StoreConfig{
+          		page_size:             512
+          		max_pages:             32
+          		max_wal_record_bytes:  2048
+          		max_wal_bytes:         65536
+          		max_keys:              32
+          		max_versions_per_key:  8
+          		max_active_snapshots:  8
+          		max_active_txs:        8
+          		max_savepoints_per_tx: 4
+          		max_key_bytes:         64
+          		max_value_bytes:       128
+          		max_scan_rows:         32
+          		durability:            .memory_only
+          		checksum:              .crc32c
+          		recovery:              .strict_fail
+          		conflict_policy:       .first_committer_wins
+          		zero_on_free:          true
+          	})!
+          	defer {
+          		st.destroy()
+          	}
+          	mut ctx := bctx.background()
+          	defer {
+          		ctx.destroy()
+          	}
+          	mut tx := st.begin(&ctx, storage.TxOptions{
+          		access:     .read_write
+          		isolation:  .snapshot_isolation
+          		durability: .memory_only
+          	})!
+          	defer {
+          		tx.destroy()
+          	}
+          	k1 := [u8(`s`), `1`]
+          	v1 := [u8(25)]
+          	k2 := [u8(`s`), `2`]
+          	v2 := [u8(15)]
+          	defer {
+          		unsafe {
+          			k1.free()
+          			v1.free()
+          			k2.free()
+          			v2.free()
+          		}
+          	}
+          	tx.put(k1, v1)!
+          	tx.put(k2, v2)!
+          	_ = tx.commit()!
+
+          	fields := [
+          		schema.FieldSpec{
+          			id:          1
+          			name:        'reading'
+          			kind:        .i64_t
+          			requirement: .required
+          		},
+          	]
+          	defer {
+          		unsafe { fields.free() }
+          	}
+          	mut sch := schema.new_schema('stored', schema.SchemaVersion{ major: 1 }, fields,
+          		schema.SchemaLimits{
+          			max_fields:     4
+          			max_name_bytes: 32
+          		})!
+          	defer {
+          		sch.destroy()
+          	}
+          	mut bb := columnar.new_batch_builder(&sch, columnar.BatchConfig{
+          		max_rows:         8
+          		max_string_bytes: 64
+          		nan_policy:       .allow_nan
+          	})!
+          	defer {
+          		bb.destroy()
+          	}
+
+          	mut rtx := st.begin(&ctx, storage.TxOptions{
+          		access:     .read_only
+          		isolation:  .snapshot_isolation
+          		durability: .memory_only
+          	})!
+          	defer {
+          		rtx.destroy()
+          	}
+          	mut cur := rtx.scan(storage.unbounded_bound(), storage.unbounded_bound())!
+          	defer {
+          		cur.destroy()
+          	}
+          	for {
+          		mut row, ok := cur.next()!
+          		if !ok {
+          			break
+          		}
+          		val_bytes := row.value_view()
+          		assert val_bytes.len == 1
+          		bb.append_i64(0, i64(val_bytes[0]))!
+          		row.destroy()
+          	}
+          	rtx.rollback()!
+
+          	mut batch := bb.finish()!
+          	defer {
+          		batch.destroy()
+          	}
+          	mut pred := query.gt('reading', query.scalar_i64(20))!
+          	defer {
+          		pred.destroy()
+          	}
+          	mut plan := query.scan_batch(&batch, query.PlanConfig{
+          		max_nodes:      8
+          		max_expr_nodes: 16
+          		semantics:      query.PlanSemantics{
+          			nan_policy:      .ieee_754
+          			overflow_policy: .checked_error
+          		}
+          	})!
+          	defer {
+          		plan.destroy()
+          	}
+          	plan.filter(&pred)!
+          	mut opt := query.optimize(&plan, query.OptimizerConfig{
+          		mode:                .enabled
+          		predicate_pushdown:  true
+          		projection_pushdown: true
+          		filter_fusion:       true
+          		constant_folding:    true
+          	})!
+          	defer {
+          		opt.destroy()
+          	}
+          	mut res := opt.collect(mut ctx, query.ExecConfig{
+          		batch_size:          4
+          		memory_budget_bytes: 1 << 18
+          		spill_policy:        .forbid_spill
+          		hash_seed:           hash.HashSeed{
+          			k0: 1
+          			k1: 2
+          		}
+          	})!
+          	defer {
+          		res.destroy()
+          	}
+          	assert res.row_count() == 1
+          	println('combo storage+query ok')
+          }
+
+          fn main() {
+          	run() or {
+          		errors.destroy_error(err)
+          		exit(1)
+          	}
+          }
+          VEOF
+            run_consumer "combo_storage_query" "$combo"
+          fi
+
+          if [[ "$VERTICAL_NAME" == tensor-linalg-science ]]; then
+            combo="$WORK_DIR/combo_tensor_linalg_science"
+            mkdir -p -- "$combo"
+            printf "Module { name: 'combo_tensor_linalg_science' }\n" > "$combo/v.mod"
+            cat > "$combo/main.v" <<'VEOF'
+          module main
+
+          import base.errors
+          import linalg
+          import math
+          import science.interval
+          import tensor
+
+          fn run() ! {
+          	a_vals := [4.0, 1.0, 1.0, 3.0]
+          	b_vals := [5.0, 4.0]
+          	dst_vals := [0.0, 0.0]
+          	defer {
+          		unsafe {
+          			a_vals.free()
+          			b_vals.free()
+          			dst_vals.free()
+          		}
+          	}
+          	mut t := tensor.from_slice[f64](a_vals, tensor.shape_2d(2, 2)!, .row_major)!
+          	defer {
+          		t.destroy()
+          	}
+          	mut b := linalg.new_vector(b_vals)!
+          	defer {
+          		b.destroy()
+          	}
+          	mut dst := linalg.new_vector(dst_vals)!
+          	defer {
+          		dst.destroy()
+          	}
+          	mut dst_mv := dst.as_mut_view()!
+          	rep := linalg.solve_into(t.as_view()!, b.as_view()!, mut dst_mv, .cholesky,
+          		linalg.strict_factor_config())!
+          	assert rep.rank == 2
+          	x0 := dst.at_1d(0)!
+          	x1 := dst.at_1d(1)!
+          	assert math.abs(x0 - 1.0) < 1e-12 && math.abs(x1 - 1.0) < 1e-12
+
+          	iv0 := interval.new(x0 - 1e-9, x0 + 1e-9)!
+          	iv1 := interval.new(x1 - 1e-9, x1 + 1e-9)!
+          	sum_iv := interval.add(iv0, iv1, interval.strict_outward_policy())!
+          	assert sum_iv.is_enclosure_guaranteed()
+          	assert sum_iv.interval().contains(2.0)
+          	println('combo tensor+linalg+science ok')
+          }
+
+          fn main() {
+          	run() or {
+          		errors.destroy_error(err)
+          		exit(1)
+          	}
+          }
+          VEOF
+            run_consumer "combo_tensor_linalg_science" "$combo"
+          fi
