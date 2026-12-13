@@ -66,33 +66,94 @@ jobs:
         id: classify
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
           HAS_SKIP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
-            printf 'code=true\nbase_sha=\nskip_changelog=true\n' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          python3 -I - <<'PY'
+          import os
+          import re
+          import subprocess
 
-          # Include both sides of renames and preserve unusual filenames.
-          code=$(git diff --name-only --no-renames -z "$BASE_SHA" HEAD -- | (
-            seen=false
-            only_docs=true
-            docs_pattern='(^|/)[^/]+\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/FUNDING\.yml$|^LICENSE$'
-            while IFS= read -r -d '' path; do
-              seen=true
-              if ! [[ "$path" =~ $docs_pattern ]]; then
-                only_docs=false
-              fi
-            done
-            if [[ "$seen" == true && "$only_docs" == true ]]; then
-              echo false
-            else
-              echo true
-            fi
-          ))
-          printf 'code=%s\nbase_sha=%s\nskip_changelog=%s\n' \
-            "$code" "$BASE_SHA" "$HAS_SKIP_LABEL" >> "$GITHUB_OUTPUT"
+          event = os.environ.get("GITHUB_EVENT_NAME", "")
+          has_skip = os.environ.get("HAS_SKIP_LABEL", "false")
+
+          if event == "pull_request":
+              base_sha = os.environ.get("PR_BASE_SHA", "").strip()
+              skip_changelog = has_skip
+          elif event == "push":
+              base_sha = os.environ.get("PUSH_BEFORE_SHA", "").strip()
+              skip_changelog = "true"
+          else:
+              base_sha = ""
+              skip_changelog = "true"
+
+          def emit(code_val: str) -> None:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as out:
+                  out.write(f"code={code_val}\n")
+                  out.write(f"base_sha={base_sha if event == 'pull_request' else ''}\n")
+                  out.write(f"skip_changelog={skip_changelog}\n")
+
+          # Fail closed to full CI unless base_sha is a real commit in history.
+          if not re.fullmatch(r"[0-9a-f]{40}", base_sha) or base_sha == "0" * 40:
+              emit("true")
+              raise SystemExit(0)
+          if subprocess.run(["git", "cat-file", "-e", f"{base_sha}^{{commit}}"]).returncode != 0:
+              emit("true")
+              raise SystemExit(0)
+
+          diff_names = subprocess.run(
+              ["git", "diff", "--name-only", "--no-renames", "-z", base_sha, "HEAD", "--"],
+              capture_output=True,
+              check=True,
+          ).stdout
+          paths = [p.decode("utf-8", errors="surrogateescape") for p in diff_names.split(b"\0") if p]
+          if not paths:
+              emit("true")
+              raise SystemExit(0)
+
+          docs_re = re.compile(
+              r"(^|/)[^/]+\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/FUNDING\.yml$|^LICENSE$|^tools/check_docs\.py$"
+          )
+          # v1.0.3 modifies only jobs.changes (native and linux-quality are unchanged from v1.0.2).
+          fast_ci_bump_from = {"ae46cdbed365e2f269cfa04672bbe21f51d82949"}
+          uses_re = re.compile(
+              r"^\s*uses:\s*radoxv/\.github/\.github/workflows/v-library-ci\.yml@([0-9a-f]{40})(?:\s+#.*)?$"
+          )
+
+          def is_fast_ci_ref_bump() -> bool:
+              patch = subprocess.run(
+                  ["git", "diff", "--unified=0", base_sha, "HEAD", "--", ".github/workflows/ci.yml"],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              ).stdout
+              removed = []
+              added = []
+              for line in patch.splitlines():
+                  if line.startswith("---") or line.startswith("+++") or line.startswith("@@"):
+                      continue
+                  if line.startswith("-"):
+                      removed.append(line[1:])
+                  elif line.startswith("+"):
+                      added.append(line[1:])
+              if len(removed) != 1 or len(added) != 1:
+                  return False
+              m_old = uses_re.fullmatch(removed[0])
+              m_new = uses_re.fullmatch(added[0])
+              return bool(m_old and m_new and m_old[1] in fast_ci_bump_from)
+
+          only_docs = True
+          for path in paths:
+              if docs_re.search(path):
+                  continue
+              if path == ".github/workflows/ci.yml" and is_fast_ci_ref_bump():
+                  continue
+              only_docs = False
+              break
+
+          emit("false" if only_docs else "true")
+          PY
 
   docs-check:
     needs: [changes]
