@@ -24,10 +24,11 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: radoxv/.github/.github/workflows/v-library-ci.yml@main
+    uses: radoxv/.github/.github/workflows/v-library-ci.yml@ae46cdbed365e2f269cfa4672bbe21f51d82949 # v1.0.2
 ```
 
-The caller supplies `.v-version`, `tools/test.py`, and the Makefile targets
+Pin callers to an immutable full commit SHA (never `@main`). The caller supplies
+`.v-version`, `tools/test.py`, and the Makefile targets
 for enabled Linux checks. Documentation and import scripts are optional.
 Documentation-only PRs skip native and Linux quality jobs; `ci-gate`
 reports the combined result. ThreadSanitizer is opt-in (`run_tsan: true`).

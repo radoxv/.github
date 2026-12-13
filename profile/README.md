@@ -1,131 +1,181 @@
 # radoxv
 
-**Predictable, resource-bounded V libraries** engineered as a strictly acyclic
-industrial ecosystem — explicit policies and limits, fail-closed semantics, and
-dual verification in default-GC and `-gc none` builds.
+Resource-bounded libraries for **V**, built around explicit limits,
+clear ownership, and an acyclic dependency graph. Every library targets
+both default GC and `-gc none` on a pinned **V 0.5.3** baseline (early
+`v0.1.x`–`v0.2.x` releases).
 
 ![V 0.5.3](https://img.shields.io/badge/V-0.5.3-5D87BF?style=flat-square)
 ![Memory](https://img.shields.io/badge/memory-GC%20%2B%20--gc%20none-2E7D32?style=flat-square)
-![Libraries](https://img.shields.io/badge/libraries-31%20%2F%2032%20published-1565C0?style=flat-square)
+![Libraries](https://img.shields.io/badge/libraries-31%20published-1565C0?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-455A64?style=flat-square)
+[![Sponsor](https://img.shields.io/badge/sponsor-rad--ox-EA4AAA?style=flat-square&logo=githubsponsors)](https://github.com/sponsors/rad-ox)
+
+---
+
+## Start Here
+
+- **Foundations & structures:** start with [`base`](https://github.com/radoxv/base), [`memory`](https://github.com/radoxv/memory), and [`collections`](https://github.com/radoxv/collections).
+- **Data, storage & streaming:** combine [`codec`](https://github.com/radoxv/codec), [`storage`](https://github.com/radoxv/storage), [`flow`](https://github.com/radoxv/flow), and [`query`](https://github.com/radoxv/query).
+- **Domains & numerics:** pick any library below; each repository's `v.mod` declares its direct dependencies and `.github/workflows/ci.yml` pins the full tested graph.
+
+```sh
+v install https://github.com/radoxv/base
+```
 
 ---
 
 ## Ecosystem Map
 
-| Phase | Layer | Published Libraries |
+Groups below are thematic, not strict dependency layers. Every repository
+enforces its own downward-only acyclic imports via `v.mod` and
+`tools/check_imports.py`.
+
+| Domain Group | Libraries | Focus |
 | :--- | :--- | :--- |
-| **01** | **Foundations** | [`base`](https://github.com/radoxv/base) · [`memory`](https://github.com/radoxv/memory) |
-| **02** | **Quality & Structures** | [`check`](https://github.com/radoxv/check) · [`collections`](https://github.com/radoxv/collections) |
-| **03** | **Data, Concurrency & Streaming** | [`codec`](https://github.com/radoxv/codec) · [`tasks`](https://github.com/radoxv/tasks) · [`storage`](https://github.com/radoxv/storage) · [`flow`](https://github.com/radoxv/flow) · [`query`](https://github.com/radoxv/query) |
-| **04** | **Compute Kernels & Benchmarks** | [`kernels`](https://github.com/radoxv/kernels) · [`bench`](https://github.com/radoxv/bench) |
-| **05** | **Observability, Security & IoT** | [`observe`](https://github.com/radoxv/observe) · [`security`](https://github.com/radoxv/security) · [`wire`](https://github.com/radoxv/wire) · [`iot`](https://github.com/radoxv/iot) |
-| **06** | **AI, Tensors & Search** | [`tensor`](https://github.com/radoxv/tensor) · [`compute`](https://github.com/radoxv/compute) · [`search`](https://github.com/radoxv/search) · [`ai`](https://github.com/radoxv/ai) |
-| **07** | **Domains, Runtime & Scientific** | [`state`](https://github.com/radoxv/state) · [`embedded`](https://github.com/radoxv/embedded) · [`inspect`](https://github.com/radoxv/inspect) · [`observations`](https://github.com/radoxv/observations) · [`linalg`](https://github.com/radoxv/linalg) · [`simulation`](https://github.com/radoxv/simulation) · [`app`](https://github.com/radoxv/app) · [`geometry`](https://github.com/radoxv/geometry) · [`syncdata`](https://github.com/radoxv/syncdata) · [`energy`](https://github.com/radoxv/energy) · [`quantum`](https://github.com/radoxv/quantum) · [`science`](https://github.com/radoxv/science) · *`robotics` (in progress)* |
+| **Foundations** | [`base`](https://github.com/radoxv/base) · [`memory`](https://github.com/radoxv/memory) | Errors, context, clocks, budgets, buffers, arenas, pools |
+| **Quality & Structures** | [`check`](https://github.com/radoxv/check) · [`collections`](https://github.com/radoxv/collections) | Property testing, fuzzing, bounded containers and indexes |
+| **Data, Concurrency & Streaming** | [`codec`](https://github.com/radoxv/codec) · [`tasks`](https://github.com/radoxv/tasks) · [`storage`](https://github.com/radoxv/storage) · [`flow`](https://github.com/radoxv/flow) · [`query`](https://github.com/radoxv/query) | Schemas, actors/workers, KV/WAL/MVCC storage, streaming, queries |
+| **Kernels & Benchmarks** | [`kernels`](https://github.com/radoxv/kernels) · [`bench`](https://github.com/radoxv/bench) | Numeric/bit/SIMD kernels, statistical benchmarking |
+| **Observability, Security & IoT** | [`observe`](https://github.com/radoxv/observe) · [`security`](https://github.com/radoxv/security) · [`wire`](https://github.com/radoxv/wire) · [`iot`](https://github.com/radoxv/iot) | Tracing/logging, crypto/capabilities, protocols, device fleets |
+| **AI, Tensors & Search** | [`tensor`](https://github.com/radoxv/tensor) · [`compute`](https://github.com/radoxv/compute) · [`search`](https://github.com/radoxv/search) · [`ai`](https://github.com/radoxv/ai) | Strided tensors, execution plans, BM25/HNSW search, AI runtime |
+| **Runtime, Embedded & Analysis** | [`state`](https://github.com/radoxv/state) · [`app`](https://github.com/radoxv/app) · [`embedded`](https://github.com/radoxv/embedded) · [`inspect`](https://github.com/radoxv/inspect) | State machines/workflows, app runtime, HAL/RTOS, static analysis |
+| **Sensors, Sync & Energy** | [`observations`](https://github.com/radoxv/observations) · [`syncdata`](https://github.com/radoxv/syncdata) · [`energy`](https://github.com/radoxv/energy) | Dimensional telemetry, CRDTs/Raft sync, power and carbon budgets |
+| **Math, Physics & Scientific** | [`linalg`](https://github.com/radoxv/linalg) · [`geometry`](https://github.com/radoxv/geometry) · [`simulation`](https://github.com/radoxv/simulation) · [`quantum`](https://github.com/radoxv/quantum) · [`science`](https://github.com/radoxv/science) · *`robotics` (in progress)* | Linear algebra/autodiff, geometry, DES, quantum circuits, solvers |
 
 ---
 
 ## Library Catalog
 
-<details>
-<summary><strong>Phase 01 · Foundations</strong> — 2 / 2 published</summary>
+<details open>
+<summary><strong>Foundations</strong> — 2 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
-| [`radoxv/base`](https://github.com/radoxv/base) | Zero-dependency root foundation: typed values, structured errors, validation, budgets, monotonic context, clocks, configuration, and timing profiles. |
-| [`radoxv/memory`](https://github.com/radoxv/memory) | Explicit-lifetime buffers, views, aligned allocations, bounded arenas, object and buffer pools, data-oriented layouts, memory-mapped files, and virtual memory adapters. |
+| [`radoxv/base`](https://github.com/radoxv/base) | Zero-dependency root library: domain value types, structured errors, validation, resource budgets, monotonic context, clocks, typed config, and timing profiles. |
+| [`radoxv/memory`](https://github.com/radoxv/memory) | Owned buffers, views, aligned allocations, bounded arenas, object and buffer pools, data-oriented layouts, memory-mapped files, and virtual memory adapters. |
 
 </details>
 
 <details>
-<summary><strong>Phase 02 · Quality &amp; Structures</strong> — 2 / 2 published</summary>
+<summary><strong>Quality &amp; Structures</strong> — 2 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
-| [`radoxv/check`](https://github.com/radoxv/check) | Deterministic property testing, shrinking, bounded fuzzing, fault injection, controlled concurrency testing, and ULP/floating-point numeric checks. |
+| [`radoxv/check`](https://github.com/radoxv/check) | Deterministic property testing, shrinking, bounded fuzzing, fault injection, controlled concurrency testing, and IEEE-754/ULP numeric checks. |
 | [`radoxv/collections`](https://github.com/radoxv/collections) | Bounded vectors, deques, flat maps, generational slot stores, bounded/concurrent queues, bitsets, hash tables, trees, caches, UTF-8 text, sketches, persistent tries, spatial indexes, and static search layouts. |
 
 </details>
 
 <details>
-<summary><strong>Phase 03 · Data, Concurrency &amp; Streaming</strong> — 5 / 5 published</summary>
+<summary><strong>Data, Concurrency &amp; Streaming</strong> — 5 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
-| [`radoxv/codec`](https://github.com/radoxv/codec) | Authoritative schemas, bounded binary framing, strict JSON, Protobuf/CBOR schema codecs, pinned Unicode text, bounded streaming compression, and C ABI interop. |
-| [`radoxv/tasks`](https://github.com/radoxv/tasks) | Structured tasks, worker pools, work-stealing, byte I/O, reactor, supervised actors, timers/schedules, and resilience primitives. |
-| [`radoxv/storage`](https://github.com/radoxv/storage) | Page storage, write-ahead journal, B-tree indexes, MVCC snapshots, and append-only segmented logs with checksummed crash recovery. |
-| [`radoxv/flow`](https://github.com/radoxv/flow) | Bounded backpressure channels, fused batch pipelines, monotonic checkpoints, tumbling/sliding/session windows, and offline-spooled sensor telemetry. |
-| [`radoxv/query`](https://github.com/radoxv/query) | Columnar batches, typed expression evaluation, logical/physical query planner and optimizer, bounded spill-to-disk execution, and `flow` streaming bridge. |
+| [`radoxv/codec`](https://github.com/radoxv/codec) | Schemas, bounded binary framing, strict JSON, Protobuf/CBOR schema codecs, pinned Unicode text, bounded streaming compression, and C ABI helpers. |
+| [`radoxv/tasks`](https://github.com/radoxv/tasks) | Structured tasks, worker pools, work-stealing, cancelable byte I/O, reactor, supervised actors, timers/schedules, and resilience primitives. |
+| [`radoxv/storage`](https://github.com/radoxv/storage) | Transactional KV store, CRC32C append-only journal with snapshots, fixed-size pager, WAL with redo/undo recovery, B+tree/LSM indexes, and MVCC snapshots. |
+| [`radoxv/flow`](https://github.com/radoxv/flow) | Bounded backpressure channels, fused batch pipelines, monotonic checkpoints, tumbling/sliding/session windows, and offline-spooled telemetry. |
+| [`radoxv/query`](https://github.com/radoxv/query) | Columnar batches, typed expression evaluation, logical query optimizer, bounded spill-to-disk plan execution, and a `flow` streaming bridge. |
 
 </details>
 
 <details>
-<summary><strong>Phase 04 · Compute Kernels &amp; Benchmarks</strong> — 2 / 2 published</summary>
+<summary><strong>Kernels &amp; Benchmarks</strong> — 2 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
-| [`radoxv/kernels`](https://github.com/radoxv/kernels) | Explicit-policy computational kernels and numeric foundation: CPU dispatch, bits, bytes, arithmetic, random, units, decimal, numeric, statistics, and SIMD. |
-| [`radoxv/bench`](https://github.com/radoxv/bench) | Micro/macro benchmarking with DCE barriers, hardware/allocation counters, Student-t/bootstrap/Welch/Mann-Whitney statistical analysis, and CRC32C-verified baselines. |
+| [`radoxv/kernels`](https://github.com/radoxv/kernels) | Computational kernels and numeric primitives: CPU feature dispatch, bits, bytes, arithmetic, PRNG, units, exact decimal, compensated reductions, statistics, and ISA-dispatched SIMD with scalar fallback. |
+| [`radoxv/bench`](https://github.com/radoxv/bench) | Micro/macro benchmarking with DCE barriers, hardware/allocation counters, Student-t/bootstrap/Welch/Mann-Whitney analysis, and CRC32C-verified baselines. |
 
 </details>
 
 <details>
-<summary><strong>Phase 05 · Observability, Security &amp; IoT</strong> — 4 / 4 published</summary>
+<summary><strong>Observability, Security &amp; IoT</strong> — 4 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
 | [`radoxv/observe`](https://github.com/radoxv/observe) | W3C Trace Context propagation, policy-driven secret redaction, structured logging, bounded-cardinality meters, deterministic tracing, and JSONL/Prometheus sinks. |
-| [`radoxv/security`](https://github.com/radoxv/security) | Cryptographic primitives, post-quantum KEM/signatures, zeroized secrets, identities, capabilities, policy evaluation, provenance/attestation, sandboxing, vulnerability scanning, and privacy redaction. |
-| [`radoxv/wire`](https://github.com/radoxv/wire) | Networking and industrial protocols: HTTP, RPC, messaging, MQTT, CoAP, BLE, Thread, Matter, LoRaWAN, Modbus, OPC UA, CAN, DDS, discovery, and time synchronization. |
-| [`radoxv/iot`](https://github.com/radoxv/iot) | Device lifecycle, registry, provisioning, digital twins, signed firmware updates, fleet rollouts, gateways, offline spools, health diagnostics, management, and robotics fleet coordination. |
+| [`radoxv/security`](https://github.com/radoxv/security) | Cryptographic primitives, provider-backed post-quantum KEM/signature adapters, best-effort zeroized secrets, identities, capabilities, policy evaluation, attestation, sandbox adapters, scanning, and privacy redaction. |
+| [`radoxv/wire`](https://github.com/radoxv/wire) | Networking and industrial protocol adapters: framing/TLS policy, HTTP, RPC, messaging, MQTT 5, CoAP, BLE, Thread, Matter, LoRaWAN, Modbus, OPC UA, CAN, DDS, mDNS/DNS-SD discovery, and NTP/PTP time sync. |
+| [`radoxv/iot`](https://github.com/radoxv/iot) | Device lifecycle, registry, provisioning, digital twins, A/B firmware updates, fleet rollouts, gateways, offline spools, health diagnostics, LwM2M management, and robotics fleet views. |
 
 </details>
 
 <details>
-<summary><strong>Phase 06 · AI, Tensors &amp; Search</strong> — 4 / 4 published</summary>
+<summary><strong>AI, Tensors &amp; Search</strong> — 4 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
-| [`radoxv/tensor`](https://github.com/radoxv/tensor) | Explicit-lifetime N-dimensional strided tensors, broadcasting, views, and explicit-scale quantized tensors (`tensor.quantized`). |
-| [`radoxv/compute`](https://github.com/radoxv/compute) | Compute device discovery, cost models, pinned/staged buffers, fences, and deterministic execution plans (`compute.plan`) over `radoxv/tensor`. |
-| [`radoxv/search`](https://github.com/radoxv/search) | BM25 full-text inverted indexes, HNSW approximate nearest-neighbor graphs, product quantization (`PQ`), and hybrid lexical/vector search. |
-| [`radoxv/ai`](https://github.com/radoxv/ai) | AI runtime and assurance stack across 22 surfaces: models, tokenizers, KV cache, inference/generation, structured outputs, retrieval, guardrails, tool-calling, runs, training, serving, skills, agents, edge/tiny, embodied/VLA/world, and `riskweir`-compatible `ai.eval`. |
+| [`radoxv/tensor`](https://github.com/radoxv/tensor) | N-dimensional strided tensors, broadcasting, views, and quantized tensors (`tensor.quantized`). |
+| [`radoxv/compute`](https://github.com/radoxv/compute) | Compute device discovery, cost models, pinned/staged buffers, fences, and execution plans (`compute.plan`) over `radoxv/tensor`. |
+| [`radoxv/search`](https://github.com/radoxv/search) | BM25 full-text inverted indexes, HNSW approximate nearest-neighbor graphs, product quantization, and hybrid lexical/vector retrieval. |
+| [`radoxv/ai`](https://github.com/radoxv/ai) | 22-module AI runtime and guardrails stack: model registries, tokenizers, paged KV cache, local tensor inference, streaming generation, constrained structured output, retrieval, guardrails, typed tool calling, replayable runs, training adapters, serving, skills, agents, edge/tiny, offline embodied/VLA/world adapters, and evaluation JSONL export (`ai.eval`). |
 
 </details>
 
 <details>
-<summary><strong>Phase 07 · Domains, Runtime &amp; Scientific</strong> — 12 / 13 published</summary>
+<summary><strong>Runtime, Embedded &amp; Analysis</strong> — 4 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
-| [`radoxv/state`](https://github.com/radoxv/state) | Deterministic finite state machines, guarded transitions, and durable journal-backed step workflows with crash recovery and idempotent replay. |
-| [`radoxv/embedded`](https://github.com/radoxv/embedded) | HAL buses, deterministic drivers, bounded RTOS queues/timers, static memory pools, hardware watchdogs, wear-leveled flash, and board profiles. |
-| [`radoxv/inspect`](https://github.com/radoxv/inspect) | Static source/AST analysis, architectural DAG/layer auditing, API surface diffing, effect/lifetime checks, build/artifact profiles, and bounded specification exploration. |
-| [`radoxv/observations`](https://github.com/radoxv/observations) | Sensor measurements with dimensional units, propagated uncertainty, quality/usability matrices, and bounded time-series aggregation. |
-| [`radoxv/linalg`](https://github.com/radoxv/linalg) | Dense linear algebra, decompositions (LU/QR/Cholesky/SVD/eigen), DSP/signal filtering and FFT, nonlinear optimization, and reverse-mode autodiff over `radoxv/tensor`. |
-| [`radoxv/simulation`](https://github.com/radoxv/simulation) | Deterministic discrete-event simulation, fault injection, reproducible trace digests, fixed-step integrators (`simulation.engine`), and robotics simulation harnesses (`simulation.robotics_sim`). |
+| [`radoxv/state`](https://github.com/radoxv/state) | Finite state machines, guarded transitions, and journal-backed step workflows with crash recovery and idempotent replay. |
 | [`radoxv/app`](https://github.com/radoxv/app) | Application runtime: lifecycle/event loop, UI tree, terminal cell renderer, media buffers, generational ECS, structured documents, and capability-gated plugins. |
-| [`radoxv/geometry`](https://github.com/radoxv/geometry) | 2D/3D computational geometry, adaptive predicates, WGS84/geodesic coordinates (`geometry.geo`), and bounded spatial indexes (`geometry.spatial`). |
-| [`radoxv/syncdata`](https://github.com/radoxv/syncdata) | State/op CRDTs, causal changesets, hybrid logical clocks (`syncdata.clock`), Merkle sync trees (`syncdata.merkle`), and deterministic Raft replication (`syncdata.replica`). |
-| [`radoxv/energy`](https://github.com/radoxv/energy) | Power/energy metering, carbon accounting, energy budgets, workload scheduling, grid dispatch, and embedded power profiles. |
+| [`radoxv/embedded`](https://github.com/radoxv/embedded) | Board capability profiles, capability-gated HAL, calibrated sensor drivers, bounded RTOS queues and event flags, static memory pools, software heartbeat watchdogs, and NOR flash geometry/wear tracking. |
+| [`radoxv/inspect`](https://github.com/radoxv/inspect) | Static source/AST analysis, architectural DAG auditing, API surface diffing, effect/lifetime checks, build/artifact profiles, and bounded specification checking. |
+
+</details>
+
+<details>
+<summary><strong>Sensors, Sync &amp; Energy</strong> — 3 published</summary>
+
+| Repository | Scope |
+| :--- | :--- |
+| [`radoxv/observations`](https://github.com/radoxv/observations) | Sensor measurements with dimensional units, propagated uncertainty, quality/usability flags, and bounded time-series aggregation. |
+| [`radoxv/syncdata`](https://github.com/radoxv/syncdata) | State-based and delta-state CRDTs, causal changesets, hybrid logical clocks (`syncdata.clock`), Merkle sync trees (`syncdata.merkle`), and deterministic Raft replication (`syncdata.replica`). |
+| [`radoxv/energy`](https://github.com/radoxv/energy) | Power and energy metering, carbon accounting, energy budgets, workload scheduling, grid dispatch, and embedded power profiles. |
+
+</details>
+
+<details>
+<summary><strong>Math, Physics &amp; Scientific</strong> — 5 published · 1 in progress</summary>
+
+| Repository | Scope |
+| :--- | :--- |
+| [`radoxv/linalg`](https://github.com/radoxv/linalg) | Dense linear algebra, decompositions (LU, QR, Cholesky), DSP/FFT filtering, nonlinear optimization, and reverse-mode autodiff over `radoxv/tensor`. |
+| [`radoxv/geometry`](https://github.com/radoxv/geometry) | 2D/3D computational geometry, adaptive predicates, bounded spatial indexes (`geometry`, `geometry.geo`), WGS84/geodesic coordinates, and 3D poses/transforms (`geometry.spatial`). |
+| [`radoxv/simulation`](https://github.com/radoxv/simulation) | Discrete-event simulation, fault injection, trace digests, fixed-step integrators (`simulation.engine`), and robotics simulation harnesses (`simulation.robotics_sim`). |
 | [`radoxv/quantum`](https://github.com/radoxv/quantum) | Quantum circuits, QASM I/O, statevector and stabilizer simulation, noise channels, circuit compilation, resource estimation, QEC decoders, and provider adapters. |
-| [`radoxv/science`](https://github.com/radoxv/science) | Sparse linear algebra, ODE/PDE/root solvers, IEEE-754 interval arithmetic, graph algorithms, and reproducible experiment records. |
+| [`radoxv/science`](https://github.com/radoxv/science) | Sparse linear algebra, ODE/linear/1D-BVP/constrained solvers, outward-rounded IEEE-754 interval arithmetic, graph algorithms, and reproducible parameter-sweep records. |
 
 </details>
 
 ---
 
-## Engineering Standards & Verification
+## Engineering & Verification
 
-- **Strict acyclic DAG:** every repository enforces its downward-only runtime import boundary via `check_imports.py` and external `VMODULES` import probes (`ext-probe`).
-- **Explicit policy, fail-closed:** `.unset` enum guards, bounded capacities, error atomicity, and structured `base.errors` categories across every public surface.
-- **Dual memory verification:** tested on Linux and Windows (including MinGW GCC checks for native Windows FFI) under both default GC and `-gc none` (`ASan` / `LSan` / `UBSan` 0 leaks, `TSan` 0 races).
+- **Acyclic imports:** each repository verifies its allowed dependency boundary (`check_imports.py`) and builds as an external `VMODULES` consumer (`ext-probe`).
+- **Checked boundaries & explicit cleanup:** configuration structs reject `.unset` policies and invalid bounds on checked entry points; owning types release resources idempotently via `destroy()` or `close()`.
+- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (13 of 31 in CI).
+
+<details>
+<summary><strong>Shared workflows &amp; assurance tooling</strong></summary>
 
 | Stage | Tooling | Role |
 | :--- | :--- | :--- |
-| **CI & Provenance** | [`v-library-ci.yml`](https://github.com/radoxv/.github/blob/main/.github/workflows/v-library-ci.yml) · [`v-library-release.yml`](https://github.com/radoxv/.github/blob/main/.github/workflows/v-library-release.yml) | Shared Linux/Windows matrix, cached `VMODULES`, deterministic tarballs, `SHA256SUMS`, and signed SLSA build provenance. |
-| **Static Policy** | [`vlint`](https://github.com/rad-ox/vlint) | Fail-closed schema v2 rules (`--fail-on-warn`) for `-gc none` safety, FFI portability, and build hygiene. |
-| **Behaviour Contracts** | [`DRIFT`](https://github.com/rad-ox/drift) | Owner-approved behavioural contracts with mutation-verified proof obligations. |
-| **Test Adequacy & Release Claims** | [`Countergreen`](https://github.com/rad-ox/countergreen) · [`Assertide`](https://github.com/rad-ox/assertide) · [`Riskweir`](https://github.com/rad-ox/riskweir) | Diff-scoped test-adequacy reviews, evidence-bound release closeouts, and anytime-valid statistical gates for stochastic evals. |
+| **CI & Provenance** | [`v-library-ci.yml`](https://github.com/radoxv/.github/blob/main/.github/workflows/v-library-ci.yml) · [`v-library-release.yml`](https://github.com/radoxv/.github/blob/main/.github/workflows/v-library-release.yml) | Shared Linux/Windows test matrix, cached `VMODULES`, reproducible tarballs, `SHA256SUMS`, and SLSA build provenance. |
+| **Static Policy** | [`vlint`](https://github.com/rad-ox/vlint) | Schema v2 static checks (`--fail-on-warn`) for `-gc none` safety, FFI portability, and build hygiene. |
+| **Behaviour Contracts** | [`DRIFT`](https://github.com/rad-ox/drift) | Shared CI runs contract schema validation (`drift check`); local and protected release gates run mutation-verified contract proofs (`make drift-gate`). |
+| **Review & Release Checks** | [`Countergreen`](https://github.com/rad-ox/countergreen) · [`Assertide`](https://github.com/rad-ox/assertide) | Diff-scoped test-adequacy reviews and evidence-bound release closeout checks (plus offline Riskweir statistical gates for stochastic evals). |
+
+</details>
+
+---
+
+## Community & Support
+
+- [Contributing](https://github.com/radoxv/.github/blob/main/CONTRIBUTING.md) · [Code of Conduct](https://github.com/radoxv/.github/blob/main/CODE_OF_CONDUCT.md)
+- [Support](https://github.com/radoxv/.github/blob/main/SUPPORT.md) · [Security Policy](https://github.com/radoxv/.github/blob/main/SECURITY.md)
+- Sponsor development on GitHub Sponsors: [rad-ox](https://github.com/sponsors/rad-ox)
+
 
