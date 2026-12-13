@@ -7,7 +7,7 @@ both default GC and `-gc none` on a pinned **V 0.5.3** baseline (early
 
 ![V 0.5.3](https://img.shields.io/badge/V-0.5.3-5D87BF?style=flat-square)
 ![Memory](https://img.shields.io/badge/memory-GC%20%2B%20--gc%20none-2E7D32?style=flat-square)
-![Libraries](https://img.shields.io/badge/libraries-31%20published-1565C0?style=flat-square)
+![Libraries](https://img.shields.io/badge/libraries-32%20published-1565C0?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-455A64?style=flat-square)
 [![Sponsor](https://img.shields.io/badge/sponsor-rad--ox-EA4AAA?style=flat-square&logo=githubsponsors)](https://github.com/sponsors/rad-ox)
 
@@ -41,7 +41,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 | **AI, Tensors & Search** | [`tensor`](https://github.com/radoxv/tensor) · [`compute`](https://github.com/radoxv/compute) · [`search`](https://github.com/radoxv/search) · [`ai`](https://github.com/radoxv/ai) | Strided tensors, execution plans, BM25/HNSW search, AI runtime |
 | **Runtime, Embedded & Analysis** | [`state`](https://github.com/radoxv/state) · [`app`](https://github.com/radoxv/app) · [`embedded`](https://github.com/radoxv/embedded) · [`inspect`](https://github.com/radoxv/inspect) | State machines/workflows, app runtime, HAL/RTOS, static analysis |
 | **Sensors, Sync & Energy** | [`observations`](https://github.com/radoxv/observations) · [`syncdata`](https://github.com/radoxv/syncdata) · [`energy`](https://github.com/radoxv/energy) | Dimensional telemetry, CRDTs/Raft sync, power and carbon budgets |
-| **Math, Physics & Scientific** | [`linalg`](https://github.com/radoxv/linalg) · [`geometry`](https://github.com/radoxv/geometry) · [`simulation`](https://github.com/radoxv/simulation) · [`quantum`](https://github.com/radoxv/quantum) · [`science`](https://github.com/radoxv/science) · *`robotics` (in progress)* | Linear algebra/autodiff, geometry, DES, quantum circuits, solvers |
+| **Math, Physics & Scientific** | [`linalg`](https://github.com/radoxv/linalg) · [`geometry`](https://github.com/radoxv/geometry) · [`simulation`](https://github.com/radoxv/simulation) · [`quantum`](https://github.com/radoxv/quantum) · [`science`](https://github.com/radoxv/science) · [`robotics`](https://github.com/radoxv/robotics) | Linear algebra/autodiff, geometry, DES, quantum circuits, solvers, robotics |
 
 ---
 
@@ -138,7 +138,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 </details>
 
 <details>
-<summary><strong>Math, Physics &amp; Scientific</strong> — 5 published · 1 in progress</summary>
+<summary><strong>Math, Physics &amp; Scientific</strong> — 6 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
@@ -147,6 +147,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 | [`radoxv/simulation`](https://github.com/radoxv/simulation) | Discrete-event simulation, fault injection, trace digests, fixed-step integrators (`simulation.engine`), and robotics simulation harnesses (`simulation.robotics_sim`). |
 | [`radoxv/quantum`](https://github.com/radoxv/quantum) | Quantum circuits, QASM I/O, statevector and stabilizer simulation, noise channels, circuit compilation, resource estimation, QEC decoders, and provider adapters. |
 | [`radoxv/science`](https://github.com/radoxv/science) | Sparse linear algebra, ODE/linear/1D-BVP/constrained solvers, outward-rounded IEEE-754 interval arithmetic, graph algorithms, and reproducible parameter-sweep records. |
+| [`radoxv/robotics`](https://github.com/radoxv/robotics) | 17-module robotics autonomy stack: TF frame graphs, URDF/kinematics, sensors, fusion, SLAM/localization, mapping, perception, world state, safety supervisor, tasks, deterministic replay, datasets, diagnostics, and ROS/embodied adapters. |
 
 </details>
 
@@ -156,7 +157,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 
 - **Acyclic imports:** each repository verifies its allowed dependency boundary (`check_imports.py`) and builds as an external `VMODULES` consumer (`ext-probe`).
 - **Checked boundaries & explicit cleanup:** configuration structs reject `.unset` policies and invalid bounds on checked entry points; owning types release resources idempotently via `destroy()` or `close()`.
-- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (16 of 31 in CI).
+- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (16 of 32 in CI).
 
 <details>
 <summary><strong>Shared workflows &amp; assurance tooling</strong></summary>

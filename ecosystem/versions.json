@@ -281,12 +281,12 @@
     {
       "repo": "radoxv/iot",
       "module": "iot",
-      "tag": "v0.1.0",
-      "commit_sha": "8a8da554e40f767df5203a1c3a3e52d1d97f20ab",
+      "tag": "v0.1.1",
+      "commit_sha": "dc21f3767c3a2eebf71a4209df3aa9ed63edd0ff",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "iot-0.1.0.tar.gz",
-      "tarball_sha256": "0b71dce8afc8b977d071c19cd823294467432843d15c04c89522d122b4c854e2",
+      "tarball": "iot-0.1.1.tar.gz",
+      "tarball_sha256": "0010c7ee086330b6c314981fc45428ccedc4f90f7ba928e5b28404d7461ea7c4",
       "dependencies": [
         "base",
         "codec",
@@ -424,6 +424,36 @@
         "flow",
         "kernels",
         "memory"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/robotics",
+      "module": "robotics",
+      "tag": "v0.1.0",
+      "commit_sha": "5942649f62052da176a2c81bd8ff859d844e7497",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "robotics-0.1.0.tar.gz",
+      "tarball_sha256": "df992a0ed167c3426f09c478dc25fa6ad98af1608dc04521699cce817059774f",
+      "dependencies": [
+        "ai",
+        "base",
+        "codec",
+        "collections",
+        "geometry",
+        "inspect",
+        "iot",
+        "kernels",
+        "memory",
+        "observations",
+        "observe",
+        "security",
+        "simulation",
+        "state",
+        "storage",
+        "wire"
       ],
       "slsa_attested": true,
       "provenance": "slsa-github-actions"
