@@ -165,7 +165,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 | :--- | :--- | :--- |
 | **CI & Provenance** | [`v-library-ci.yml`](https://github.com/radoxv/.github/blob/main/.github/workflows/v-library-ci.yml) · [`v-library-release.yml`](https://github.com/radoxv/.github/blob/main/.github/workflows/v-library-release.yml) | Shared Linux/Windows test matrix, cached `VMODULES`, reproducible tarballs, `SHA256SUMS`, and SLSA build provenance. |
 | **Static Policy** | [`vlint`](https://github.com/rad-ox/vlint) | Schema v2 static checks (`--fail-on-warn`) for `-gc none` safety, FFI portability, and build hygiene. |
-| **Behaviour Contracts** | [`DRIFT`](https://github.com/rad-ox/drift) | Shared CI runs contract schema validation (`drift check`); local and protected release gates run mutation-verified contract proofs (`make drift-gate`). |
+| **Behaviour Contracts** | [`DRIFT`](https://github.com/rad-ox/drift) | Shared CI runs contract schema validation (`drift check`); local pre-release verification runs mutation-verified contract proofs (`make drift-gate`). |
 | **Review & Release Checks** | [`Countergreen`](https://github.com/rad-ox/countergreen) · [`Assertide`](https://github.com/rad-ox/assertide) | Diff-scoped test-adequacy reviews and evidence-bound release closeout checks (plus offline Riskweir statistical gates for stochastic evals). |
 
 </details>
