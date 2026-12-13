@@ -158,7 +158,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 
 - **Acyclic imports:** each repository verifies its allowed dependency boundary (`check_imports.py`) and builds as an external `VMODULES` consumer (`ext-probe`).
 - **Checked boundaries & explicit cleanup:** configuration structs reject `.unset` policies and invalid bounds on checked entry points; owning types release resources idempotently via `destroy()` or `close()`.
-- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (16 of 32 in CI).
+- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (19 of 32 in CI).
 
 <details>
 <summary><strong>Shared workflows &amp; assurance tooling</strong></summary>
