@@ -18,6 +18,7 @@ both default GC and `-gc none` on a pinned **V 0.5.3** baseline (early
 - **Foundations & structures:** start with [`base`](https://github.com/radoxv/base), [`memory`](https://github.com/radoxv/memory), and [`collections`](https://github.com/radoxv/collections).
 - **Data, storage & streaming:** combine [`codec`](https://github.com/radoxv/codec), [`storage`](https://github.com/radoxv/storage), [`flow`](https://github.com/radoxv/flow), and [`query`](https://github.com/radoxv/query).
 - **Domains & numerics:** pick any library below; each repository's `v.mod` declares its direct dependencies and `.github/workflows/ci.yml` pins the full tested graph.
+- **Verified multi-library installation (BOM):** for multi-module graphs, see the [organization distribution guide](https://github.com/radoxv/.github/blob/main/README.md#ecosystem-bill-of-materials-bom-and-clean-room-smoke-test), the pinned Bill of Materials ([`ecosystem/versions.json`](https://github.com/radoxv/.github/blob/main/ecosystem/versions.json)), and the isolated tarball bootstrapper ([`tools/bootstrap_vmodules.py`](https://github.com/radoxv/.github/blob/main/tools/bootstrap_vmodules.py)).
 
 ```sh
 v install https://github.com/radoxv/base

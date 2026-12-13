@@ -64,6 +64,8 @@ jobs:
             modules: tensor linalg science
           - name: ai
             modules: ai
+          - name: robotics
+            modules: robotics
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -365,4 +367,478 @@ jobs:
           }
           VEOF
             run_consumer "combo_tensor_linalg_science" "$combo"
+          fi
+
+          if [[ "$VERTICAL_NAME" == robotics ]]; then
+            combo="$WORK_DIR/combo_robotics_iot"
+            mkdir -p -- "$combo"
+            printf "Module { name: 'combo_robotics_iot' }\n" > "$combo/v.mod"
+            cat > "$combo/main.v" <<'VEOF'
+          module main
+
+          import base.clock
+          import base.context as bctx
+          import base.errors
+          import codec
+          import codec.schema
+          import geometry.spatial
+          import inspect
+          import iot
+          import iot.offline
+          import kernels.units
+          import observations.provenance
+          import observations.quality
+          import observe
+          import robotics
+          import robotics.dataset
+          import robotics.eval
+          import robotics.replay
+          import security.identity
+          import security.primitives
+          import simulation
+          import simulation.robotics_sim
+          import storage.journal
+          import storage.pages
+          import time
+
+          struct SmokeEvalRunner {
+          mut:
+          	idx  int
+          	vals []f64
+          }
+
+          fn smoke_eval_run(self voidptr, _ctx &bctx.Context, entry &eval.ScenarioEntry, metrics []eval.Metric) !eval.ScenarioOutcome {
+          	mut sr := unsafe { &SmokeEvalRunner(self) }
+          	cur := sr.idx
+          	sr.idx++
+          	mut hv := []bool{len: metrics.len, cap: metrics.len, init: true}
+          	unsafe { hv.flags.set(.noslices) }
+          	defer {
+          		unsafe { hv.free() }
+          	}
+          	mut mv := []f64{len: metrics.len, cap: metrics.len, init: sr.vals[cur]}
+          	unsafe { mv.flags.set(.noslices) }
+          	defer {
+          		unsafe { mv.free() }
+          	}
+          	return eval.new_scenario_outcome(entry.scenario_id(), true, '', hv, mv, false, inspect.Digest{})
+          }
+
+          fn run_iot_spool(ctx &bctx.Context) ! {
+          	mut mc := clock.new_manual_clock(clock.from_v_time(time.unix(1700000000), .manual)!,
+          		1_000_000)!
+          	defer {
+          		mc.destroy()
+          	}
+          	clk := observe.manual_clock_ref(mc)!
+          	key_bytes := [u8(`k`), `e`, `y`, `-`, `0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `a`,
+          		`b`, `c`, `d`, `e`, `f`, `0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `a`, `b`]
+          	defer {
+          		unsafe { key_bytes.free() }
+          	}
+          	mut hk := primitives.new_key(primitives.KeyConfig{
+          		key_id:      'k-smoke'
+          		algorithm:   .hmac_sha256
+          		usage:       .hmac_auth
+          		policy_mode: .standard_approved_only
+          	}, key_bytes)!
+          	defer {
+          		hk.destroy()
+          	}
+          	mut tok := identity.sign_hs256_token(identity.ClaimsInput{
+          		key_id:   'k-smoke'
+          		sub:      'robot-01'
+          		iss:      'idp.smoke.test'
+          		aud:      'iot.smoke'
+          		tenant:   'tenant-smoke'
+          		jti:      'jti-smoke-1'
+          		nonce:    'n-smoke-1'
+          		exp_unix: 1700003600
+          		has_nbf:  true
+          		nbf_unix: 1700000000
+          		has_iat:  true
+          		iat_unix: 1700000000
+          	}, &hk, 2048)!
+          	defer {
+          		unsafe { tok.free() }
+          	}
+          	mut issuers := []string{cap: 1}
+          	unsafe { issuers.flags.set(.noslices) }
+          	issuers << 'idp.smoke.test'.clone()
+          	defer {
+          		unsafe { issuers.free() }
+          	}
+          	mut algs := []identity.TokenAlg{cap: 1}
+          	unsafe { algs.flags.set(.noslices) }
+          	algs << identity.TokenAlg.hs256
+          	defer {
+          		unsafe { algs.free() }
+          	}
+          	mut ver := identity.new_token_verifier(identity.VerifierConfig{
+          		allowed_issuers:    issuers
+          		expected_audience:  'iot.smoke'
+          		allowed_algs:       algs
+          		max_clock_skew_sec: 30
+          		max_token_bytes:    2048
+          		require_nonce:      true
+          		require_jti:        true
+          		clock:              clk
+          	})!
+          	defer {
+          		ver.destroy()
+          	}
+          	mut claims := ver.verify_hs256(tok, 'idp.smoke.test', &hk, 'n-smoke-1')!
+          	defer {
+          		claims.destroy()
+          	}
+          	mut ident := claims.to_identity()!
+          	defer {
+          		ident.destroy()
+          	}
+          	mut did := iot.device_id_from_identity(&ident)!
+          	defer {
+          		did.destroy()
+          	}
+          	mut spool := offline.open_memory(offline.SpoolConfig{
+          		tenant_id:         'tenant-smoke'
+          		max_entries:       4
+          		max_payload_bytes: 256
+          		max_dedup_keys:    8
+          		max_retries:       2
+          		overflow:          .reject_new
+          		journal:           journal.JournalConfig{
+          			durability:       pages.DurabilityMode.buffered_write
+          			checksum:         codec.ChecksumPolicy.crc32c
+          			recovery:         journal.RecoveryMode.strict_fail
+          			max_record_bytes: 4096
+          			max_total_bytes:  65536
+          		}
+          	})!
+          	defer {
+          		spool.destroy()
+          	}
+          	pay := [u8(`t`), `e`, `l`, `e`, `m`, `-`, `1`]
+          	defer {
+          		unsafe { pay.free() }
+          	}
+          	t_dev := provenance.from_device_clock(7, 1_000_000_000)!
+          	enq := spool.enqueue(ctx, &did, 'dk-1', pay, t_dev, quality.valid())!
+          	inf := spool.mark_inflight(ctx, enq.seq, 100)!
+          	ckpt := spool.ack(ctx, enq.seq, inf.attempt_id)!
+          	assert ckpt.is_valid()
+          	assert ckpt.committed_seq == 1
+          }
+
+          fn run() ! {
+          	mut ctx := bctx.background()
+          	defer {
+          		ctx.destroy()
+          	}
+          	run_iot_spool(&ctx)!
+
+          	// 1. Replay: record and deterministically replay two device-clocked SensorFrames.
+          	mut auth_key := []u8{len: 32, cap: 32}
+          	unsafe { auth_key.flags.set(.noslices) }
+          	for i := 0; i < 32; i++ {
+          		auth_key[i] = u8(0xa0 + i)
+          	}
+          	defer {
+          		unsafe { auth_key.free() }
+          	}
+          	mut rec := replay.open_recording_memory(replay.RecordingConfig{
+          		recording_id:      'rec-smoke-1'
+          		schema_version:    schema.SchemaVersion{
+          			major: 1
+          			minor: 0
+          			patch: 0
+          		}
+          		clock_domain:      .external_device
+          		clock_domain_id:   7
+          		order:             .recorded_sequence
+          		auth_mode:         .hmac_sha256_authenticated
+          		max_frames:        8
+          		max_payload_bytes: 256
+          		max_journal_bytes: 32768
+          		durability:        .memory_only
+          		max_gap:           5 * time.second
+          	}, auth_key)!
+          	defer {
+          		rec.destroy()
+          	}
+          	cam_f := spatial.new_frame_id('cam_front')!
+          	p1 := [u8(0x10), 0x20, 0x30]
+          	p2 := [u8(0x40), 0x50, 0x60]
+          	defer {
+          		unsafe {
+          			p1.free()
+          			p2.free()
+          		}
+          	}
+          	t1 := provenance.from_device_clock(7, 1_000_000_000)!
+          	t2 := provenance.from_device_clock(7, 2_000_000_000)!
+          	mut f1 := robotics.new_sensor_frame(robotics.SensorFrameSpec{
+          		sensor_id:         'cam-1'
+          		frame:             cam_f
+          		source_id:         'robot.cam.01'
+          		observed_at:       t1
+          		received_at:       t1
+          		sequence:          1
+          		quality:           quality.valid()
+          		unit:              units.unit_byte()
+          		max_payload_bytes: 256
+          	}, p1)!
+          	defer {
+          		f1.destroy()
+          	}
+          	mut f2 := robotics.new_sensor_frame(robotics.SensorFrameSpec{
+          		sensor_id:         'cam-1'
+          		frame:             cam_f
+          		source_id:         'robot.cam.01'
+          		observed_at:       t2
+          		received_at:       t2
+          		sequence:          2
+          		quality:           quality.valid()
+          		unit:              units.unit_byte()
+          		max_payload_bytes: 256
+          	}, p2)!
+          	defer {
+          		f2.destroy()
+          	}
+          	_ = rec.append(&ctx, &f1)!
+          	_ = rec.append(&ctx, &f2)!
+
+          	vc_cfg := simulation.VirtualClockConfig{
+          		initial_wall:     clock.from_v_time(time.unix(1700000000), .manual)!
+          		initial_mono_ns:  0
+          		max_advance_ns:   10_000_000_000
+          		wall_skew_policy: .forbid_wall_jumps
+          	}
+          	mut cur := rec.open_cursor(0, vc_cfg)!
+          	defer {
+          		cur.destroy()
+          	}
+          	mut rf1 := &robotics.SensorFrame{}
+          	defer {
+          		rf1.destroy()
+          		unsafe { free(rf1) }
+          	}
+          	r1_val, ok1 := cur.next(&ctx, mut rec)!
+          	assert ok1
+          	unsafe {
+          		*rf1 = r1_val
+          	}
+          	mut rf2 := &robotics.SensorFrame{}
+          	defer {
+          		rf2.destroy()
+          		unsafe { free(rf2) }
+          	}
+          	r2_val, ok2 := cur.next(&ctx, mut rec)!
+          	assert ok2
+          	unsafe {
+          		*rf2 = r2_val
+          	}
+          	mut eof_f, ok3 := cur.next(&ctx, mut rec)!
+          	eof_f.destroy()
+          	assert !ok3
+          	assert rf1.payload_digest().equal(f1.payload_digest())
+          	assert rf2.payload_digest().equal(f2.payload_digest())
+
+          	// 2. Dataset & split: assemble episodes from replayed frames and verify zero leakage.
+          	mut s1 := &dataset.EpisodeSample{}
+          	defer {
+          		s1.destroy()
+          		unsafe { free(s1) }
+          	}
+          	s1_val := dataset.new_present_sample(rf1)!
+          	unsafe {
+          		*s1 = s1_val
+          	}
+          	mut s2 := &dataset.EpisodeSample{}
+          	defer {
+          		s2.destroy()
+          		unsafe { free(s2) }
+          	}
+          	s2_val := dataset.new_present_sample(rf2)!
+          	unsafe {
+          		*s2 = s2_val
+          	}
+          	mut samps1 := [s1]
+          	mut samps2 := [s2]
+          	defer {
+          		unsafe {
+          			samps1.free()
+          			samps2.free()
+          		}
+          	}
+          	mut ep1 := &dataset.Episode{}
+          	defer {
+          		ep1.destroy()
+          		unsafe { free(ep1) }
+          	}
+          	ep1_val := dataset.new_episode(dataset.EpisodeSpec{
+          		episode_id: 'ep-smoke-1'
+          		group_id:   'grp-a'
+          		frame:      cam_f
+          	}, samps1, 8)!
+          	unsafe {
+          		*ep1 = ep1_val
+          	}
+          	mut ep2 := &dataset.Episode{}
+          	defer {
+          		ep2.destroy()
+          		unsafe { free(ep2) }
+          	}
+          	ep2_val := dataset.new_episode(dataset.EpisodeSpec{
+          		episode_id: 'ep-smoke-2'
+          		group_id:   'grp-b'
+          		frame:      cam_f
+          	}, samps2, 8)!
+          	unsafe {
+          		*ep2 = ep2_val
+          	}
+          	prov_seed := [u8(1), 2, 3, 4]
+          	defer {
+          		unsafe { prov_seed.free() }
+          	}
+          	prov_dig := inspect.sha256_bytes(prov_seed)
+          	mut man := &dataset.DatasetManifest{}
+          	defer {
+          		man.destroy()
+          		unsafe { free(man) }
+          	}
+          	man_val := dataset.new_dataset_manifest(dataset.DatasetManifestSpec{
+          		dataset_id:        'ds-smoke'
+          		version:           '1.0.0'
+          		license_spdx:      'Apache-2.0'
+          		canonical_path:    '/datasets/ds-smoke'
+          		schema_version:    schema.SchemaVersion{
+          			major: 1
+          			minor: 0
+          			patch: 0
+          		}
+          		provenance_issuer: 'radoxv-smoke'
+          		provenance_digest: prov_dig
+          		classification:    .internal
+          		export_clearance:  .internal_only
+          		consent_verified:  true
+          		redacted:          true
+          	})!
+          	unsafe {
+          		*man = man_val
+          	}
+          	mut ds := dataset.new_dataset(dataset.DatasetConfig{
+          		max_episodes:            8
+          		max_samples_per_episode: 8
+          		clock_domain:            .external_device
+          		clock_domain_id:         7
+          	}, man)!
+          	defer {
+          		ds.destroy()
+          	}
+          	ds.add_episode(ep1)!
+          	ds.add_episode(ep2)!
+          	mut split := &dataset.SplitSummary{}
+          	defer {
+          		split.destroy()
+          		unsafe { free(split) }
+          	}
+          	split_val := ds.assign_splits(dataset.SplitRule{
+          		strategy:       .deterministic_group_hash
+          		seed:           42
+          		train_bps:      0
+          		validation_bps: 0
+          		test_bps:       10000
+          	})!
+          	unsafe {
+          		*split = split_val
+          	}
+          	dataset.verify_no_leakage(split)!
+
+          	// 3. Eval: run offline simulation evaluation on the verified test split.
+          	gap := robotics_sim.SimToRealGap{
+          		contact_model:           .rigid_impulse
+          		actuation_model:         .first_order_lag
+          		sensor_noise_model:      .gaussian_iid
+          		max_dt_s:                0.01
+          		known_unmodeled_effects: 'wheel_slip'
+          	}
+          	mut specs := []eval.ScenarioEntrySpec{cap: 2}
+          	unsafe { specs.flags.set(.noslices) }
+          	defer {
+          		unsafe { specs.free() }
+          	}
+          	specs << eval.ScenarioEntrySpec{
+          		scenario_id:     'sc-smoke-1'
+          		episode_id:      'ep-smoke-1'
+          		seed:            11
+          		sim_to_real_gap: gap
+          		safety_boundary: .no_safety_claim
+          	}
+          	specs << eval.ScenarioEntrySpec{
+          		scenario_id:     'sc-smoke-2'
+          		episode_id:      'ep-smoke-2'
+          		seed:            22
+          		sim_to_real_gap: gap
+          		safety_boundary: .no_safety_claim
+          	}
+          	mut tags := []string{cap: 1}
+          	unsafe { tags.flags.set(.noslices) }
+          	defer {
+          		unsafe { (&array(&tags)).free() }
+          	}
+          	tags << 'smoke'
+          	mut sset := &eval.ScenarioSet{}
+          	defer {
+          		sset.destroy()
+          		unsafe { free(sset) }
+          	}
+          	sset_val := eval.new_scenario_set('suite-smoke', '1.0.0', specs, tags, 4)!
+          	unsafe {
+          		*sset = sset_val
+          	}
+          	mut metrics := []eval.Metric{cap: 1}
+          	unsafe { metrics.flags.set(.noslices) }
+          	defer {
+          		unsafe { metrics.free() }
+          	}
+          	metrics << eval.Metric{
+          		name:               'position_rmse'
+          		kind:               .position_rmse
+          		unit:               units.unit_meter()
+          		direction:          .lower_is_better
+          		pass_threshold:     0.5
+          		baseline_value:     0.6
+          		max_regression_abs: 0.1
+          	}
+          	mut vals := [0.2, 0.3]
+          	defer {
+          		unsafe { vals.free() }
+          	}
+          	mut sr := SmokeEvalRunner{
+          		vals: vals
+          	}
+          	runner := eval.EvalRunnerRef{
+          		self:   &sr
+          		run_fn: smoke_eval_run
+          	}
+          	mut rpt := eval.run_evaluation_on_split(&ctx, 'model-smoke', '1.0.0', prov_dig, sset,
+          		split, .test, metrics, runner)!
+          	defer {
+          		rpt.destroy()
+          	}
+          	assert rpt.is_valid()
+          	assert !rpt.is_safety_certified()
+          	assert rpt.overall_verdict() == .passed
+          	assert rpt.total_scenarios() == 2
+          	println('combo robotics+iot ok')
+          }
+
+          fn main() {
+          	run() or {
+          		errors.destroy_error(err)
+          		exit(1)
+          	}
+          }
+          VEOF
+            run_consumer "combo_robotics_iot" "$combo"
           fi

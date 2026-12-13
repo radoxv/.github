@@ -193,6 +193,6 @@ GH_TOKEN="$(gh auth token)" python3 tools/verify_bom.py generate \
 [`.github/workflows/clean-room-smoke.yml`](.github/workflows/clean-room-smoke.yml)
 runs weekly and on `workflow_dispatch` with `contents: read` to verify the BOM
 online (including tarball byte hashes, SLSA v1 provenance metadata, and latest
-release checks) and bootstrap, compile, and execute four clean-room consumer
-verticals (`base`, `storage`+`query`, `tensor`+`linalg`+`science`, and `ai`)
-under both default GC and `-gc none -cc gcc`.
+release checks) and bootstrap, compile, and execute five clean-room consumer
+verticals (`base`, `storage`+`query`, `tensor`+`linalg`+`science`, `ai`, and
+`robotics`+`iot`) under both default GC and `-gc none -cc gcc`.
