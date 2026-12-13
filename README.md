@@ -24,7 +24,7 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: radoxv/.github/.github/workflows/v-library-ci.yml@55a2762e2b77d792a76e167cabc09ab89eb48d27 # v1.0.4
+    uses: radoxv/.github/.github/workflows/v-library-ci.yml@a8a45ac9df90b393952265f4d144ab356530e0d4 # v1.0.5
 ```
 
 Pin callers to an immutable full commit SHA (never `@main`). The caller supplies
@@ -81,7 +81,7 @@ permissions:
   attestations: write
 jobs:
   release:
-    uses: radoxv/.github/.github/workflows/v-library-release.yml@55a2762e2b77d792a76e167cabc09ab89eb48d27 # v1.0.4
+    uses: radoxv/.github/.github/workflows/v-library-release.yml@a8a45ac9df90b393952265f4d144ab356530e0d4 # v1.0.5
 ```
 
 Before attesting provenance or publishing assets, the release workflow runs a
