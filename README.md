@@ -148,10 +148,10 @@ machine-readable Bill of Materials for released `radoxv` V libraries:
 
 Releases published through the shared `v-library-release.yml` workflow include
 GitHub Actions SLSA v1 build provenance attestations (`slsa-github-actions`).
-Eight historical releases are retained without retroactive re-tagging:
+Seven historical releases are retained without retroactive re-tagging:
 
-- 7 releases published prior to shared `v-library-release.yml` adoption
-  (`check@v0.1.0`, `codec@v0.1.1`, `collections@v0.1.1`, `memory@v0.1.1`,
+- 6 releases published prior to shared `v-library-release.yml` adoption
+  (`check@v0.1.0`, `codec@v0.1.1`, `collections@v0.1.1`,
   `observe@v0.1.0`, `state@v0.1.0`, `tasks@v0.1.1` — `pre-release-workflow`).
 - 1 release (`kernels@v0.2.1` — `manual-reproducible-upload`) whose initial
   automated workflow failed on dated `CHANGELOG.md` headings prior to

@@ -22,12 +22,12 @@
     {
       "repo": "radoxv/ai",
       "module": "ai",
-      "tag": "v0.1.2",
-      "commit_sha": "a86adef61b3ecde744e8486163effb592da82290",
+      "tag": "v0.1.3",
+      "commit_sha": "d916b7a7fc63361c144be91e62f5dbe2405d12ff",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "ai-0.1.2.tar.gz",
-      "tarball_sha256": "03d81a308f64542082229c25e4dfdabc93efb9bffbc0a2dfbd53e1fdd7072d29",
+      "tarball": "ai-0.1.3.tar.gz",
+      "tarball_sha256": "ad56b85eda6b29b84c914a0ae13a138195d4a3e9d53edec2a77d8e0b0b9f9bea",
       "dependencies": [
         "app",
         "base",
@@ -52,12 +52,12 @@
     {
       "repo": "radoxv/app",
       "module": "app",
-      "tag": "v0.1.0",
-      "commit_sha": "8834901f660d4550ca9b217803ca0e2b8fc88bd3",
+      "tag": "v0.2.0",
+      "commit_sha": "be735ba4b8da6ff443a0ac4e74b5106c10aabafa",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "app-0.1.0.tar.gz",
-      "tarball_sha256": "a40314e027d2ddad8f38026a70f5646bf01c540d714449e11ca2ff212ea365a5",
+      "tarball": "app-0.2.0.tar.gz",
+      "tarball_sha256": "e4269411337f949826692b0dc3dc7d18dfb141ed60c71687181f2d71d115f8c3",
       "dependencies": [
         "base",
         "codec",
@@ -90,12 +90,12 @@
     {
       "repo": "radoxv/bench",
       "module": "bench",
-      "tag": "v0.1.1",
-      "commit_sha": "2120fae40a9eb71695ee66e42b303fd0271829a0",
+      "tag": "v0.2.0",
+      "commit_sha": "8c33882c642c0a189d5d7c863f092dda3e9a9c60",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "bench-0.1.1.tar.gz",
-      "tarball_sha256": "dbc10069e897b48236338856760ad5282e89c38a36b0c3fc3c2a0f216c704637",
+      "tarball": "bench-0.2.0.tar.gz",
+      "tarball_sha256": "a1dfb80480103b5c6e1fff39aa3986d60acc50f014212a414d69da8dfb024b45",
       "dependencies": [
         "base",
         "check",
@@ -261,12 +261,12 @@
     {
       "repo": "radoxv/inspect",
       "module": "inspect",
-      "tag": "v0.1.1",
-      "commit_sha": "4e732b1c2fa92f91b86a4d51b01a9af65a3c6afb",
+      "tag": "v0.1.2",
+      "commit_sha": "3a75afdba554d101aa23bcfe17c148d0a0e21931",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "inspect-0.1.1.tar.gz",
-      "tarball_sha256": "6069ce364a3db4f6736a9ab45976caf31b5679d4696b6cf71c72291219477d8d",
+      "tarball": "inspect-0.1.2.tar.gz",
+      "tarball_sha256": "020ad8d684caea8d5b75caa38a31b18e3a2068259162e62ad6258bbcb234232b",
       "dependencies": [
         "base",
         "bench",
@@ -341,17 +341,17 @@
     {
       "repo": "radoxv/memory",
       "module": "memory",
-      "tag": "v0.1.1",
-      "commit_sha": "edbffbd47bdba31a1bad47d8ad7fa3838a23de53",
+      "tag": "v0.2.0",
+      "commit_sha": "91f2372695c22b8024f5f015bb8168aed3a77cad",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "memory-0.1.1.tar.gz",
-      "tarball_sha256": "9970755d7ed4abc30ff3c8bbe1a42d068d77b74e25ab4fb231cf1a40e73d01a6",
+      "tarball": "memory-0.2.0.tar.gz",
+      "tarball_sha256": "e789211fcf753a5694ab0f2c6795a00633b78d4d2f79e04beb5852d2ea8f3c7f",
       "dependencies": [
         "base"
       ],
-      "slsa_attested": false,
-      "provenance": "pre-release-workflow"
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
     },
     {
       "repo": "radoxv/observations",
