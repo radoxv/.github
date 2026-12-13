@@ -24,14 +24,16 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: radoxv/.github/.github/workflows/v-library-ci.yml@ae46cdbed365e2f269cfa4672bbe21f51d82949 # v1.0.2
+    uses: radoxv/.github/.github/workflows/v-library-ci.yml@e03c7753329ebe9abacca39dba4211521187fcdc # v1.0.3
 ```
 
 Pin callers to an immutable full commit SHA (never `@main`). The caller supplies
 `.v-version`, `tools/test.py`, and the Makefile targets
-for enabled Linux checks. Documentation and import scripts are optional.
-Documentation-only PRs skip native and Linux quality jobs; `ci-gate`
-reports the combined result. ThreadSanitizer is opt-in (`run_tsan: true`).
+for enabled Linux checks. Documentation and import scripts are optional; the
+canonical [`tools/check_docs.py`](tools/check_docs.py) lives in this repository.
+Documentation-only and `tools/check_docs.py`-only PRs and pushes skip native
+and Linux quality jobs; `ci-gate` reports the combined result. ThreadSanitizer
+is opt-in (`run_tsan: true`).
 
 The static policy check reads the top-level `version` in the caller's
 `vlint.toml`. By default (`vlint_version: 'latest'`, or an empty value), CI
