@@ -40,6 +40,11 @@ jobs:
             --verify-tarballs \
             --check-attestations \
             --check-latest
+          python3 tools/coverage_report.py \
+            --bom ecosystem/versions.json \
+            --workflow .github/workflows/clean-room-smoke.yml \
+            --policy ecosystem/coverage-policy.json
+          python3 -m unittest discover -s tools -v
           V_VERSION=$(python3 -I - <<'PY'
           import json
           from pathlib import Path
@@ -58,14 +63,25 @@ jobs:
         include:
           - name: base
             modules: base
+            exercised: base
           - name: storage-query
             modules: storage query
+            exercised: base codec collections flow query storage
           - name: tensor-linalg-science
             modules: tensor linalg science
+            exercised: base kernels linalg science tensor
           - name: ai
             modules: ai
+            exercised: ai base codec
           - name: robotics
             modules: robotics
+            exercised: base codec geometry inspect iot kernels observations observe robotics security simulation storage
+          - name: energy
+            modules: energy
+            exercised: base bench check embedded energy flow kernels observe security tasks
+          - name: quantum
+            modules: quantum
+            exercised: base collections kernels observe quantum wire
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -97,10 +113,12 @@ jobs:
         env:
           VERTICAL_NAME: ${{ matrix.name }}
           VERTICAL_MODULES: ${{ matrix.modules }}
+          VERTICAL_EXERCISED: ${{ matrix.exercised }}
         run: |
           WORK_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/clean-room-${VERTICAL_NAME}.XXXXXX")
           trap 'rm -rf -- "$WORK_DIR"' EXIT
           mkdir -p -- "$WORK_DIR/bin"
+          EXECUTED_CONSUMERS=()
 
           run_consumer() {
             local label="$1"
@@ -115,6 +133,8 @@ jobs:
             echo "=== [${VERTICAL_NAME}] ${label} (-gc none -cc gcc) ==="
             (cd "$src_dir" && VMODULES="$HOME/.vmodules" v -nocache -gc none -cc gcc -o "$gcc_bin" .)
             "$gcc_bin"
+
+            EXECUTED_CONSUMERS+=("$src_dir")
           }
 
           # 1. Run each selected module's packaged examples/basic as an external consumer.
@@ -842,3 +862,829 @@ jobs:
           VEOF
             run_consumer "combo_robotics_iot" "$combo"
           fi
+
+          if [[ "$VERTICAL_NAME" == energy ]]; then
+            combo="$WORK_DIR/consumer_energy_wrap"
+            mkdir -p -- "$combo"
+            printf "Module { name: 'consumer_energy_wrap' }\n" > "$combo/v.mod"
+            cat > "$combo/main.v" <<'VEOF'
+          module main
+
+          import base.errors
+          import energy
+          import math
+
+          struct WrapScriptMeter {
+          	ticks_seq []u64
+          	mono_seq  []u64
+          mut:
+          	idx int
+          }
+
+          fn wrap_script_read(user_data voidptr) !energy.RawCounterSample {
+          	mut m := unsafe { &WrapScriptMeter(user_data) }
+          	if m.idx >= m.ticks_seq.len {
+          		return errors.new_literal(energy.err_unavailable, .unavailable, 'script exhausted')
+          	}
+          	i := m.idx
+          	m.idx++
+          	return energy.RawCounterSample{
+          		raw_ticks:       m.ticks_seq[i]
+          		mono_ns:         m.mono_seq[i]
+          		clock_domain_id: 1
+          		quality:         .direct_calibrated
+          	}
+          }
+
+          fn run() ! {
+          	pkg := energy.new_domain(1, .package, 0, false)!
+          	max32 := u64(0xffffffff)
+          	scale := 0.0625
+          	spec := energy.CounterSpec{
+          		width_bits:             32
+          		max_raw:                max32
+          		joules_per_tick:        scale
+          		wrap_policy:            .single_wrap_modulo
+          		max_sample_interval_ns: 60_000_000_000
+          	}
+
+          	// Sequence forces two wrap-arounds past max_raw (0xffffffff), an out-of-window
+          	// read (rejected atomically), and a valid recovery read proving baseline integrity.
+          	ticks_seq := [
+          		max32 - u64(999),
+          		u64(600),
+          		max32 - u64(399),
+          		u64(400),
+          		u64(500),
+          		u64(600),
+          	]
+          	mono_seq := [
+          		u64(1_000_000_000),
+          		u64(2_000_000_000),
+          		u64(3_000_000_000),
+          		u64(4_000_000_000),
+          		u64(70_000_000_000),
+          		u64(5_000_000_000),
+          	]
+          	defer {
+          		unsafe {
+          			ticks_seq.free()
+          			mono_seq.free()
+          		}
+          	}
+
+          	mut src := WrapScriptMeter{
+          		ticks_seq: ticks_seq
+          		mono_seq:  mono_seq
+          	}
+          	mut meter := energy.new_meter(energy.MeterConfig{
+          		domain:                      pkg
+          		counter:                     spec
+          		read_fn:                     wrap_script_read
+          		user_data:                   voidptr(&src)
+          		clock_domain_id:             1
+          		calibration_uncertainty_rel: 0.01
+          	})!
+
+          	r0 := meter.read()!
+          	assert !r0.has_delta
+          	assert !r0.wrapped
+          	assert meter.wrap_count() == 0
+
+          	// Wrap #1: (max32 - (max32 - 999)) + 600 + 1 = 1600 ticks = 100.0 J.
+          	r1 := meter.read()!
+          	assert r1.has_delta
+          	assert r1.wrapped
+          	assert meter.wrap_count() == 1
+          	assert math.abs(r1.delta_energy.joules() - 100.0) < 1e-12
+          	assert math.abs(r1.energy.joules() - 100.0) < 1e-12
+
+          	idle_2w := energy.new_power_watts(2.0)!
+          	s01 := energy.measure_delta(r0, r1, idle_2w, 0.01, .net_subtract_idle_strict)!
+          	assert s01.duration_ns == u64(1_000_000_000)
+          	assert math.abs(s01.gross_energy.joules() - 100.0) < 1e-12
+          	assert math.abs(s01.idle_energy.joules() - 2.0) < 1e-12
+          	assert math.abs(s01.net_energy.joules() - 98.0) < 1e-12
+          	avg_p01 := s01.average_power()!
+          	assert math.abs(avg_p01.watts() - 98.0) < 1e-12
+
+          	// Non-wrap advance near max32 again.
+          	r2 := meter.read()!
+          	assert r2.has_delta
+          	assert !r2.wrapped
+          	assert meter.wrap_count() == 1
+          	expected_r2_ticks := (max32 - u64(399)) - u64(600)
+          	expected_r2_j := f64(expected_r2_ticks) * scale
+          	assert math.abs(r2.delta_energy.joules() - expected_r2_j) < 1e-9
+
+          	// Wrap #2: (max32 - (max32 - 399)) + 400 + 1 = 800 ticks = 50.0 J.
+          	r3 := meter.read()!
+          	assert r3.has_delta
+          	assert r3.wrapped
+          	assert meter.wrap_count() == 2
+          	assert math.abs(r3.delta_energy.joules() - 50.0) < 1e-12
+
+          	idle_5w := energy.new_power_watts(5.0)!
+          	s23 := energy.measure_delta(r2, r3, idle_5w, 0.01, .net_subtract_idle_strict)!
+          	assert math.abs(s23.gross_energy.joules() - 50.0) < 1e-12
+          	assert math.abs(s23.net_energy.joules() - 45.0) < 1e-12
+
+          	// Cumulative measure_delta spanning both wraps (r0 -> r3).
+          	zero_w := energy.new_power_watts(0.0)!
+          	s03 := energy.measure_delta(r0, r3, zero_w, 0.0, .gross_no_idle_subtraction)!
+          	expected_total_ticks := u64(1600) + expected_r2_ticks + u64(800)
+          	expected_total_j := f64(expected_total_ticks) * scale
+          	assert s03.duration_ns == u64(3_000_000_000)
+          	assert math.abs(s03.gross_energy.joules() - expected_total_j) < 1e-9
+          	assert math.abs(s03.net_energy.joules() - expected_total_j) < 1e-9
+
+          	// Out-of-window sample must fail closed without mutating prev_raw, prev_mono_ns,
+          	// cumulative energy, or wrap_count; verify via subsequent valid recovery read.
+          	mut saw_interval_err := false
+          	_ = meter.read() or {
+          		saw_interval_err = errors.code_of(err) == energy.err_counter_wrap
+          		errors.destroy_error(err)
+          		energy.Reading{}
+          	}
+          	assert saw_interval_err
+          	assert meter.wrap_count() == 2
+
+          	r5 := meter.read()!
+          	assert r5.has_delta
+          	assert !r5.wrapped
+          	assert meter.wrap_count() == 2
+          	assert math.abs(r5.delta_energy.joules() - 12.5) < 1e-12
+          	s35 := energy.measure_delta(r3, r5, zero_w, 0.0, .gross_no_idle_subtraction)!
+          	assert s35.duration_ns == u64(1_000_000_000)
+          	assert math.abs(s35.gross_energy.joules() - 12.5) < 1e-12
+          	assert math.abs(r5.energy.joules() - (expected_total_j + 12.5)) < 1e-9
+
+          	// Verify full 64-bit counter wrap without u64 overflow.
+          	spec64 := energy.CounterSpec{
+          		width_bits:             64
+          		max_raw:                ~u64(0)
+          		joules_per_tick:        scale
+          		wrap_policy:            .single_wrap_modulo
+          		max_sample_interval_ns: 60_000_000_000
+          	}
+          	d64, wrapped64 := energy.counter_delta_ticks(~u64(0) - u64(99), u64(200), spec64)!
+          	assert wrapped64
+          	assert d64 == u64(300)
+
+          	// Verify reject_wrap policy fails closed on wrap.
+          	reject_spec := energy.CounterSpec{
+          		width_bits:             32
+          		max_raw:                max32
+          		joules_per_tick:        scale
+          		wrap_policy:            .reject_wrap
+          		max_sample_interval_ns: 0
+          	}
+          	mut saw_reject_err := false
+          	_, _ = energy.counter_delta_ticks(max32 - u64(10), u64(5), reject_spec) or {
+          		saw_reject_err = errors.code_of(err) == energy.err_counter_wrap
+          		errors.destroy_error(err)
+          		u64(0), false
+          	}
+          	assert saw_reject_err
+
+          	println('consumer energy_wrap ok')
+          }
+
+          fn main() {
+          	run() or {
+          		errors.destroy_error(err)
+          		exit(1)
+          	}
+          }
+          VEOF
+            run_consumer "consumer_energy_wrap" "$combo"
+          fi
+
+          if [[ "$VERTICAL_NAME" == quantum ]]; then
+            combo="$WORK_DIR/consumer_quantum_clifford"
+            mkdir -p -- "$combo"
+            printf "Module { name: 'consumer_quantum_clifford' }\n" > "$combo/v.mod"
+            cat > "$combo/main.v" <<'VEOF'
+          module main
+
+          import base.errors
+          import base.resources
+          import kernels.random
+          import math
+          import quantum
+          import quantum.sim
+          import quantum.stabilizer
+
+          fn append_full_clifford_4q(mut c quantum.Circuit) ! {
+          	q0 := c.qubit(0)!
+          	q1 := c.qubit(1)!
+          	q2 := c.qubit(2)!
+          	q3 := c.qubit(3)!
+          	c.h(q0)!
+          	c.s(q0)!
+          	c.cx(q0, q1)!
+          	c.sx(q2)!
+          	c.sdg(q1)!
+          	c.cz(q1, q2)!
+          	c.x(q3)!
+          	c.h(q3)!
+          	c.cy(q2, q3)!
+          	c.y(q0)!
+          	c.z(q2)!
+          	c.swap(q0, q3)!
+          }
+
+          fn append_full_clifford_4q_inverse(mut c quantum.Circuit) ! {
+          	q0 := c.qubit(0)!
+          	q1 := c.qubit(1)!
+          	q2 := c.qubit(2)!
+          	q3 := c.qubit(3)!
+          	c.swap(q0, q3)!
+          	c.z(q2)!
+          	c.y(q0)!
+          	c.cy(q2, q3)!
+          	c.h(q3)!
+          	c.x(q3)!
+          	c.cz(q1, q2)!
+          	c.s(q1)!
+          	c.sx(q2)!
+          	c.sx(q2)!
+          	c.sx(q2)!
+          	c.cx(q0, q1)!
+          	c.sdg(q0)!
+          	c.h(q0)!
+          }
+
+          fn add_z_measurements(mut c quantum.Circuit) ! {
+          	n := c.num_qubits()
+          	for i in 0 .. n {
+          		q := c.qubit(i)!
+          		cb := c.cbit(i)!
+          		c.measure(q, cb)!
+          	}
+          }
+
+          // Isolated from defer blocks to avoid V 0.5.3 narrow-Result escape promotion under -gc none.
+          fn collect_stab_counts(batch &stabilizer.ShotBatch, n int, det_count int, expect_det_zero bool, mut counts []u64) ! {
+          	shots := batch.shots()
+          	for s in 0 .. shots {
+          		mut bs := 0
+          		for q in 0 .. n {
+          			bit := batch.measurement_at(s, q)!
+          			if bit != 0 {
+          				bs |= (1 << u64(q))
+          			}
+          		}
+          		counts[bs]++
+          		if expect_det_zero {
+          			for d in 0 .. det_count {
+          				trig := batch.detector_at(s, d)!
+          				assert !trig
+          			}
+          		}
+          	}
+          }
+
+          fn count_mask_bits(mask u64) int {
+          	mut x := mask
+          	mut cnt := 0
+          	for x != 0 {
+          		if (x & 1) != 0 {
+          			cnt++
+          		}
+          		x >>= 1
+          	}
+          	return cnt
+          }
+
+          fn verify_clifford_equivalence(u_circ &quantum.Circuit, m_circ &quantum.Circuit, dets []stabilizer.Detector, expect_det_zero bool, expected_support_mask u64, shots int, seed u64, sim_inst &sim.Simulator, sim_limits sim.SimLimits, stab_limits stabilizer.TableauLimits) ! {
+          	assert u_circ.is_clifford_only()
+          	assert m_circ.is_clifford_only()
+          	n := u_circ.num_qubits()
+          	dim := 1 << u64(n)
+          	supp_size := count_mask_bits(expected_support_mask)
+          	assert supp_size > 0 && supp_size <= dim
+          	assert (supp_size & (supp_size - 1)) == 0
+          	expected_nonzero_p := 1.0 / f64(supp_size)
+
+          	// 1. Exact statevector Born probabilities and <Z_q> expectations vs analytical support.
+          	mut sv := sim.new_state_vector(n, sim_limits)!
+          	defer {
+          		sv.destroy()
+          	}
+          	mut sv_rng := random.seeded(random.seed_from_u64(seed), .xoshiro256ss_v1)!
+          	sv_cbits := sv.apply_circuit(u_circ, mut sv_rng)!
+          	unsafe { sv_cbits.free() }
+          	_ = sv.check_normalized(1e-9)!
+
+          	mut p_exact := []f64{len: dim, cap: dim}
+          	unsafe { p_exact.flags.set(.noslices) }
+          	defer {
+          		unsafe { p_exact.free() }
+          	}
+          	written := sv.probabilities_into(mut p_exact)!
+          	assert written == dim
+          	for x in 0 .. dim {
+          		want_p := if (expected_support_mask & (u64(1) << u64(x))) != 0 {
+          			expected_nonzero_p
+          		} else {
+          			0.0
+          		}
+          		assert math.abs(p_exact[x] - want_p) < 1e-12
+          	}
+
+          	mut exp_z_exact := []f64{len: n, cap: n}
+          	unsafe { exp_z_exact.flags.set(.noslices) }
+          	defer {
+          		unsafe { exp_z_exact.free() }
+          	}
+          	for q in 0 .. n {
+          		exp_z_exact[q] = sv.expectation_z(q)!
+          	}
+
+          	// 2. Direct stabilizer tableau symplectic commutation check.
+          	mut tab := stabilizer.new_tableau(n, stab_limits)!
+          	defer {
+          		tab.destroy()
+          	}
+          	mut tab_rng := random.seeded(random.seed_from_u64(seed), .xoshiro256ss_v1)!
+          	tab_cbits := tab.apply_circuit(u_circ, mut tab_rng)!
+          	unsafe { tab_cbits.free() }
+          	assert tab.check_commutation()
+
+          	// 3. Seeded sampling across both quantum.sim and quantum.stabilizer.
+          	mut sim_sum := sim_inst.sample(m_circ, shots, seed)!
+          	defer {
+          		sim_sum.destroy()
+          	}
+          	assert sim_sum.shots() == u64(shots)
+
+          	mut stab_batch := stabilizer.sample_circuit(m_circ, dets, shots, seed, .xoshiro256ss_v1,
+          		stab_limits)!
+          	defer {
+          		stab_batch.destroy()
+          	}
+          	assert stab_batch.shots() == shots
+
+          	mut stab_counts := []u64{len: dim, cap: dim}
+          	unsafe { stab_counts.flags.set(.noslices) }
+          	defer {
+          		unsafe { stab_counts.free() }
+          	}
+          	collect_stab_counts(&stab_batch, n, dets.len, expect_det_zero, mut stab_counts)!
+
+          	// 4. Support equivalence and Born distribution TVD / L-infinity checks.
+          	mut total_stab := u64(0)
+          	mut tvd_stab_exact := 0.0
+          	mut tvd_sim_exact := 0.0
+          	mut tvd_stab_sim := 0.0
+          	for x in 0 .. dim {
+          		sc := stab_counts[x]
+          		mc := sim_sum.count_of(u64(x))
+          		total_stab += sc
+          		pe := p_exact[x]
+          		ps := f64(sc) / f64(shots)
+          		pm := f64(mc) / f64(shots)
+          		if pe < 1e-12 {
+          			assert sc == 0
+          			assert mc == 0
+          		}
+          		if pe > 1.0 - 1e-12 {
+          			assert sc == u64(shots)
+          			assert mc == u64(shots)
+          		}
+          		assert math.abs(ps - pe) < 0.04
+          		assert math.abs(pm - pe) < 0.04
+          		tvd_stab_exact += math.abs(ps - pe)
+          		tvd_sim_exact += math.abs(pm - pe)
+          		tvd_stab_sim += math.abs(ps - pm)
+          	}
+          	assert total_stab == u64(shots)
+          	assert 0.5 * tvd_stab_exact < 0.05
+          	assert 0.5 * tvd_sim_exact < 0.05
+          	assert 0.5 * tvd_stab_sim < 0.06
+
+          	// 5. Single-qubit <Z_q> observable equivalence.
+          	for q in 0 .. n {
+          		mask := 1 << u64(q)
+          		mut ez_stab := 0.0
+          		mut ez_sim := 0.0
+          		for x in 0 .. dim {
+          			sign := if (x & mask) == 0 { 1.0 } else { -1.0 }
+          			ez_stab += sign * (f64(stab_counts[x]) / f64(shots))
+          			ez_sim += sign * (f64(sim_sum.count_of(u64(x))) / f64(shots))
+          		}
+          		tol := if math.abs(exp_z_exact[q]) > 1.0 - 1e-12 { 1e-12 } else { 0.06 }
+          		assert math.abs(ez_stab - exp_z_exact[q]) <= tol
+          		assert math.abs(ez_sim - exp_z_exact[q]) <= tol
+          	}
+
+          	// 6. Two-qubit <Z_a Z_b> correlator equivalence.
+          	for a in 0 .. n {
+          		ma := 1 << u64(a)
+          		for b in a + 1 .. n {
+          			mb := 1 << u64(b)
+          			mut zz_exact := 0.0
+          			mut zz_stab := 0.0
+          			mut zz_sim := 0.0
+          			for x in 0 .. dim {
+          				pa := if (x & ma) == 0 { 0 } else { 1 }
+          				pb := if (x & mb) == 0 { 0 } else { 1 }
+          				sign := if (pa ^ pb) == 0 { 1.0 } else { -1.0 }
+          				zz_exact += sign * p_exact[x]
+          				zz_stab += sign * (f64(stab_counts[x]) / f64(shots))
+          				zz_sim += sign * (f64(sim_sum.count_of(u64(x))) / f64(shots))
+          			}
+          			tol := if math.abs(zz_exact) > 1.0 - 1e-12 { 1e-12 } else { 0.06 }
+          			assert math.abs(zz_stab - zz_exact) <= tol
+          			assert math.abs(zz_sim - zz_exact) <= tol
+          		}
+          	}
+          }
+
+          fn run() ! {
+          	c_limits := quantum.preset_circuit_limits(16, 256)!
+          	sim_limits := sim.SimLimits{
+          		max_statevector_qubits: 8
+          		max_density_qubits:     4
+          		max_memory_bytes:       resources.finite_limit(1 << 20)
+          		max_shots:              4096
+          		norm_tolerance:         1e-9
+          	}
+          	mut sim_inst := sim.new_simulator(sim.SimulatorConfig{
+          		mode:     .statevector
+          		limits:   sim_limits
+          		fallback: .fail_closed
+          		rng_algo: .xoshiro256ss_v1
+          	})!
+          	defer {
+          		sim_inst.destroy()
+          	}
+          	stab_limits := stabilizer.TableauLimits{
+          		max_qubits: 64
+          		max_shots:  4096
+          	}
+          	empty_dets := []stabilizer.Detector{}
+          	shots := 2048
+
+          	// Case 1: 3-qubit GHZ in Z basis with Z0Z1 and Z1Z2 parity detectors (support {0, 7}).
+          	mut ghz_z_u := quantum.new_circuit(3, 3, c_limits)!
+          	defer {
+          		ghz_z_u.destroy()
+          	}
+          	ghz_z_u.h(ghz_z_u.qubit(0)!)!
+          	ghz_z_u.cx(ghz_z_u.qubit(0)!, ghz_z_u.qubit(1)!)!
+          	ghz_z_u.cx(ghz_z_u.qubit(1)!, ghz_z_u.qubit(2)!)!
+          	mut ghz_z_m := ghz_z_u.clone()!
+          	defer {
+          		ghz_z_m.destroy()
+          	}
+          	add_z_measurements(mut ghz_z_m)!
+          	t01 := [0, 1]
+          	t12 := [1, 2]
+          	defer {
+          		unsafe {
+          			t01.free()
+          			t12.free()
+          		}
+          	}
+          	mut d01 := stabilizer.new_detector(t01, 0.0, 0.0, 0.0)!
+          	defer {
+          		d01.destroy()
+          	}
+          	mut d12 := stabilizer.new_detector(t12, 1.0, 0.0, 0.0)!
+          	defer {
+          		d12.destroy()
+          	}
+          	ghz_z_dets := [d01, d12]
+          	defer {
+          		unsafe { ghz_z_dets.free() }
+          	}
+          	verify_clifford_equivalence(&ghz_z_u, &ghz_z_m, ghz_z_dets, true, u64(0x0081), shots,
+          		42, &sim_inst, sim_limits, stab_limits)!
+
+          	// Case 2: 3-qubit GHZ in X basis (X0X1X2 = +1 parity stabilizer; support {0, 3, 5, 6}).
+          	mut ghz_x_u := ghz_z_u.clone()!
+          	defer {
+          		ghz_x_u.destroy()
+          	}
+          	ghz_x_u.h(ghz_x_u.qubit(0)!)!
+          	ghz_x_u.h(ghz_x_u.qubit(1)!)!
+          	ghz_x_u.h(ghz_x_u.qubit(2)!)!
+          	mut ghz_x_m := ghz_x_u.clone()!
+          	defer {
+          		ghz_x_m.destroy()
+          	}
+          	add_z_measurements(mut ghz_x_m)!
+          	t012 := [0, 1, 2]
+          	defer {
+          		unsafe { t012.free() }
+          	}
+          	mut d012 := stabilizer.new_detector(t012, 0.0, 1.0, 0.0)!
+          	defer {
+          		d012.destroy()
+          	}
+          	ghz_x_dets := [d012]
+          	defer {
+          		unsafe { ghz_x_dets.free() }
+          	}
+          	verify_clifford_equivalence(&ghz_x_u, &ghz_x_m, ghz_x_dets, true, u64(0x0069), shots,
+          		137, &sim_inst, sim_limits, stab_limits)!
+
+          	// Case 3a: 4-qubit full Clifford gate alphabet in Z basis (support {2, 3, 6, 7, 8, 9, 12, 13}).
+          	mut full_u := quantum.new_circuit(4, 4, c_limits)!
+          	defer {
+          		full_u.destroy()
+          	}
+          	append_full_clifford_4q(mut full_u)!
+          	mut full_m := full_u.clone()!
+          	defer {
+          		full_m.destroy()
+          	}
+          	add_z_measurements(mut full_m)!
+          	verify_clifford_equivalence(&full_u, &full_m, empty_dets, false, u64(0x33cc), shots,
+          		9001, &sim_inst, sim_limits, stab_limits)!
+
+          	// Case 3b: Phase-sensitive stabilizer rotation Z0 X2 Z3 = +1 (support {2, 7, 9, 12}).
+          	mut full_zixz_u := full_u.clone()!
+          	defer {
+          		full_zixz_u.destroy()
+          	}
+          	full_zixz_u.h(full_zixz_u.qubit(2)!)!
+          	mut full_zixz_m := full_zixz_u.clone()!
+          	defer {
+          		full_zixz_m.destroy()
+          	}
+          	add_z_measurements(mut full_zixz_m)!
+          	t023 := [0, 2, 3]
+          	defer {
+          		unsafe { t023.free() }
+          	}
+          	mut d023 := stabilizer.new_detector(t023, 0.0, 2.0, 0.0)!
+          	defer {
+          		d023.destroy()
+          	}
+          	zixz_dets := [d023]
+          	defer {
+          		unsafe { zixz_dets.free() }
+          	}
+          	verify_clifford_equivalence(&full_zixz_u, &full_zixz_m, zixz_dets, true, u64(0x1284),
+          		shots, 9002, &sim_inst, sim_limits, stab_limits)!
+
+          	// Case 3c: Phase-sensitive stabilizer rotation Y0 Y1 X2 X3 = +1 (sensitive to S, Sdg, CZ, CY, Z).
+          	mut full_yyxx_u := full_u.clone()!
+          	defer {
+          		full_yyxx_u.destroy()
+          	}
+          	full_yyxx_u.sdg(full_yyxx_u.qubit(0)!)!
+          	full_yyxx_u.h(full_yyxx_u.qubit(0)!)!
+          	full_yyxx_u.sdg(full_yyxx_u.qubit(1)!)!
+          	full_yyxx_u.h(full_yyxx_u.qubit(1)!)!
+          	full_yyxx_u.h(full_yyxx_u.qubit(2)!)!
+          	full_yyxx_u.h(full_yyxx_u.qubit(3)!)!
+          	mut full_yyxx_m := full_yyxx_u.clone()!
+          	defer {
+          		full_yyxx_m.destroy()
+          	}
+          	add_z_measurements(mut full_yyxx_m)!
+          	t0123 := [0, 1, 2, 3]
+          	defer {
+          		unsafe { t0123.free() }
+          	}
+          	mut d0123 := stabilizer.new_detector(t0123, 0.0, 3.0, 0.0)!
+          	defer {
+          		d0123.destroy()
+          	}
+          	yyxx_dets := [d0123]
+          	defer {
+          		unsafe { yyxx_dets.free() }
+          	}
+          	verify_clifford_equivalence(&full_yyxx_u, &full_yyxx_m, yyxx_dets, true, u64(0x9669),
+          		shots, 9003, &sim_inst, sim_limits, stab_limits)!
+
+          	// Case 4: Exact deterministic uncomputation C -> C^-1 -> |1011> (support {11} = 0x0800).
+          	mut det_u := quantum.new_circuit(4, 4, c_limits)!
+          	defer {
+          		det_u.destroy()
+          	}
+          	append_full_clifford_4q(mut det_u)!
+          	append_full_clifford_4q_inverse(mut det_u)!
+          	det_u.x(det_u.qubit(0)!)!
+          	det_u.x(det_u.qubit(1)!)!
+          	det_u.x(det_u.qubit(3)!)!
+          	mut det_m := det_u.clone()!
+          	defer {
+          		det_m.destroy()
+          	}
+          	add_z_measurements(mut det_m)!
+          	verify_clifford_equivalence(&det_u, &det_m, empty_dets, false, u64(0x0800), shots, 2026,
+          		&sim_inst, sim_limits, stab_limits)!
+
+          	// Case 5: Non-Clifford T gate works in quantum.sim and fails closed in quantum.stabilizer.
+          	mut non_clif := quantum.new_circuit(1, 1, c_limits)!
+          	defer {
+          		non_clif.destroy()
+          	}
+          	non_clif.h(non_clif.qubit(0)!)!
+          	non_clif.t(non_clif.qubit(0)!)!
+          	non_clif.measure(non_clif.qubit(0)!, non_clif.cbit(0)!)!
+          	mut t_sum := sim_inst.sample(&non_clif, 64, 7)!
+          	defer {
+          		t_sum.destroy()
+          	}
+          	assert t_sum.shots() == 64
+          	mut saw_non_clif := false
+          	mut dummy := stabilizer.sample_circuit(&non_clif, empty_dets, 64, 7, .xoshiro256ss_v1,
+          		stab_limits) or {
+          		saw_non_clif = errors.code_of(err) == stabilizer.err_non_clifford_gate
+          		errors.destroy_error(err)
+          		stabilizer.ShotBatch{}
+          	}
+          	dummy.destroy()
+          	assert saw_non_clif
+
+          	println('consumer quantum_clifford_equiv ok')
+          }
+
+          fn main() {
+          	run() or {
+          		errors.destroy_error(err)
+          		exit(1)
+          	}
+          }
+          VEOF
+            run_consumer "consumer_quantum_clifford" "$combo"
+          fi
+
+          # 3. Record and verify installed vs directly exercised BOM modules for this scenario.
+          python3 -I - "$HOME/.vmodules" "${EXECUTED_CONSUMERS[@]}" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          vmodules_dir = Path(sys.argv[1])
+          consumer_dirs = [Path(p) for p in sys.argv[2:]]
+          vertical = os.environ["VERTICAL_NAME"]
+          roots = os.environ["VERTICAL_MODULES"].split()
+          declared_exercised = sorted(set(os.environ["VERTICAL_EXERCISED"].split()))
+
+          bom = json.loads(Path("ecosystem/versions.json").read_text(encoding="utf-8"))
+          dep_graph = {entry["module"]: list(entry["dependencies"]) for entry in bom["libraries"]}
+          bom_set = set(dep_graph)
+
+          expected_installed = set()
+          stack = list(roots)
+          while stack:
+              m = stack.pop()
+              if m not in expected_installed:
+                  expected_installed.add(m)
+                  stack.extend(dep_graph[m])
+
+          actual_installed = sorted(
+              p.name for p in vmodules_dir.iterdir() if p.is_dir() and p.name in bom_set
+          )
+          if actual_installed != sorted(expected_installed):
+              raise SystemExit(
+                  f"[{vertical}] installed VMODULES mismatch: actual={actual_installed} "
+                  f"expected={sorted(expected_installed)}"
+              )
+
+          def strip_v_comments_and_strings(src: str) -> str:
+              out = []
+              i = 0
+              n = len(src)
+              block_depth = 0
+              in_line = False
+              quote = ""
+              is_raw = False
+              while i < n:
+                  ch = src[i]
+                  nxt = src[i + 1] if i + 1 < n else ""
+                  if in_line:
+                      if ch == "\n":
+                          in_line = False
+                          out.append("\n")
+                      i += 1
+                      continue
+                  if block_depth > 0:
+                      if ch == "/" and nxt == "*":
+                          block_depth += 1
+                          i += 2
+                      elif ch == "*" and nxt == "/":
+                          block_depth -= 1
+                          if block_depth == 0:
+                              out.append(" ")
+                          i += 2
+                      else:
+                          if ch == "\n":
+                              out.append("\n")
+                          i += 1
+                      continue
+                  if quote:
+                      if not is_raw and ch == "\\" and i + 1 < n:
+                          i += 2
+                          continue
+                      if ch == quote:
+                          quote = ""
+                          is_raw = False
+                          out.append(" ")
+                      elif ch == "\n":
+                          out.append("\n")
+                      i += 1
+                      continue
+                  if ch == "/" and nxt == "/":
+                      in_line = True
+                      i += 2
+                      continue
+                  if ch == "/" and nxt == "*":
+                      block_depth = 1
+                      i += 2
+                      continue
+                  if (
+                      ch == "r"
+                      and nxt in ("'", '"')
+                      and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_"))
+                  ):
+                      quote = nxt
+                      is_raw = True
+                      i += 2
+                      continue
+                  if ch in ("'", '"', "`"):
+                      quote = ch
+                      is_raw = False
+                      i += 1
+                      continue
+                  out.append(ch)
+                  i += 1
+              if block_depth != 0 or quote:
+                  raise SystemExit(f"[{vertical}] unterminated comment or string literal in consumer V source")
+              return "".join(out)
+
+          excluded_suffixes = (
+              "_test.v",
+              "_windows.v",
+              "_darwin.v",
+              "_macos.v",
+              "_freebsd.v",
+              "_openbsd.v",
+              "_netbsd.v",
+              "_solaris.v",
+              "_android.v",
+          )
+          if not consumer_dirs:
+              raise SystemExit(f"[{vertical}] no executed consumer directories recorded")
+
+          import_re = re.compile(
+              r"^[ \t]*import[ \t]+([a-z][a-z0-9_]*)(?:\.[a-z0-9_]+)*(?:[ \t{;]|$)", re.M
+          )
+          actual_exercised_set = set()
+          for cdir in consumer_dirs:
+              if not cdir.is_dir() or not (cdir / "main.v").is_file():
+                  raise SystemExit(f"[{vertical}] executed consumer missing main.v: {cdir}")
+              compiled_v = sorted(
+                  p
+                  for p in cdir.iterdir()
+                  if p.is_file()
+                  and p.name.endswith(".v")
+                  and not p.name.endswith(excluded_suffixes)
+              )
+              if not compiled_v:
+                  raise SystemExit(f"[{vertical}] no compiled top-level .v files found in {cdir}")
+              for vfile in compiled_v:
+                  cleaned = strip_v_comments_and_strings(vfile.read_text(encoding="utf-8"))
+                  for match in import_re.finditer(cleaned):
+                      top = match.group(1)
+                      if top in bom_set:
+                          actual_exercised_set.add(top)
+
+          actual_exercised = sorted(actual_exercised_set)
+          installed_only = sorted(set(actual_installed) - actual_exercised_set)
+          record = {
+              "scenario": vertical,
+              "root_modules": roots,
+              "installed_count": len(actual_installed),
+              "installed_modules": actual_installed,
+              "exercised_count": len(actual_exercised),
+              "exercised_modules": actual_exercised,
+              "installed_only_count": len(installed_only),
+              "installed_only_modules": installed_only,
+          }
+          print("SMOKE_COVERAGE_JSON=" + json.dumps(record, separators=(",", ":")))
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with Path(summary_path).open("a", encoding="utf-8") as fh:
+                  fh.write(
+                      f"### Clean-room smoke coverage: `{vertical}`\n"
+                      f"- **Installed ({len(actual_installed)}):** `{'`, `'.join(actual_installed)}`\n"
+                      f"- **Directly exercised ({len(actual_exercised)}):** `{'`, `'.join(actual_exercised)}`\n"
+                      f"- **Installed-only transitive deps ({len(installed_only)}):** "
+                      f"{'`' + '`, `'.join(installed_only) + '`' if installed_only else '_none_'}\n\n"
+                  )
+          if actual_exercised != declared_exercised:
+              raise SystemExit(
+                  f"[{vertical}] matrix.exercised drift: declared={declared_exercised} "
+                  f"actual={actual_exercised}"
+              )
+          PY
