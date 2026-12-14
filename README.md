@@ -213,9 +213,54 @@ GH_TOKEN="$(gh auth token)" python3 tools/verify_bom.py generate \
   --out ecosystem/versions.json
 ```
 
+### BOM graph and clean-room coverage reporting
+
+[`tools/coverage_report.py`](tools/coverage_report.py) is a pure standard-library
+analyzer that separates mechanism from policy: it takes the BOM JSON (`--bom`),
+smoke workflow YAML (`--workflow`), and optional coverage policy JSON
+(`--policy`, such as [`ecosystem/coverage-policy.json`](ecosystem/coverage-policy.json))
+as explicit CLI arguments and fails closed on missing inputs, dependency cycles
+(reporting a shortest directed cycle path), or unresolved dependencies.
+
+```sh
+# Default informative mode on pinned historical attestation exceptions:
+python3 tools/coverage_report.py \
+  --bom ecosystem/versions.json \
+  --workflow .github/workflows/clean-room-smoke.yml \
+  --policy ecosystem/coverage-policy.json
+
+# Machine-readable JSON output:
+python3 tools/coverage_report.py \
+  --bom ecosystem/versions.json \
+  --workflow .github/workflows/clean-room-smoke.yml \
+  --policy ecosystem/coverage-policy.json \
+  --json
+
+# Strict attestation gate (fails closed on any slsa_attested: false entry):
+python3 tools/coverage_report.py \
+  --bom ecosystem/versions.json \
+  --workflow .github/workflows/clean-room-smoke.yml \
+  --policy ecosystem/coverage-policy.json \
+  --strict-attestations
+```
+
+The report tracks nodes, direct dependency edges, transitive dependency pairs,
+declarative BOM attestation flags, all-positive attestation chains, and both
+installed and directly imported consumer smoke coverage. It always records
+`"signature_check": "not_run"` separately from BOM `slsa_attested` metadata
+flags; use `tools/verify_bom.py --online --check-attestations` for GitHub API
+SLSA metadata verification and `gh attestation verify` for cryptographic
+signature verification.
+
 [`.github/workflows/clean-room-smoke.yml`](.github/workflows/clean-room-smoke.yml)
 runs weekly and on `workflow_dispatch` with `contents: read` to verify the BOM
 online (including tarball byte hashes, SLSA v1 provenance metadata, and latest
-release checks) and bootstrap, compile, and execute five clean-room consumer
-verticals (`base`, `storage`+`query`, `tensor`+`linalg`+`science`, `ai`, and
-`robotics`+`iot`) under both default GC and `-gc none -cc gcc`.
+release checks), validate BOM graph and coverage invariants with
+`tools/coverage_report.py` and its unit tests, and bootstrap, compile, and
+execute seven clean-room consumer verticals installing all **32/32** BOM
+libraries (with **26/32** directly imported by consumer entry points: `base`,
+`storage`+`query`, `tensor`+`linalg`+`science`, `ai`, `robotics`+`iot`,
+`energy` with forced counter wrap-around under `.single_wrap_modulo`, and
+`quantum` with `quantum.sim` vs `quantum.stabilizer` Clifford equivalence
+verification) under both default GC and `-gc none -cc gcc`, recording both
+installed and directly imported modules per scenario.
