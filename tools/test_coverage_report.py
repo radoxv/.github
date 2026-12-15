@@ -116,7 +116,7 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["errors"], [])
 
-        # Exact snapshot oracle: 32 / 200 / 273 / 25 / 2
+        # Exact snapshot oracle: 32 / 200 / 273 / 32 / 32 (all SLSA-attested)
         g = report["graph"]
         self.assertTrue(g["acyclic"])
         self.assertTrue(g["complete"])
@@ -130,15 +130,12 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertEqual(a["source"], "bom_metadata_flags")
         self.assertEqual(a["signature_check"], "not_run")
         self.assertEqual(a["mode"], "informative")
-        self.assertEqual(a["declared_attested_count"], 25)
-        self.assertEqual(a["declared_unattested_count"], 7)
-        self.assertEqual(
-            a["declared_unattested_modules"],
-            ["check", "codec", "collections", "kernels", "observe", "state", "tasks"],
-        )
-        self.assertEqual(a["all_positive_chains_count"], 2)
-        self.assertEqual(a["all_positive_chains"], ["base", "memory"])
-        self.assertEqual(len(a["accepted_historical_exceptions"]), 7)
+        self.assertEqual(a["declared_attested_count"], 32)
+        self.assertEqual(a["declared_unattested_count"], 0)
+        self.assertEqual(a["declared_unattested_modules"], [])
+        self.assertEqual(a["all_positive_chains_count"], 32)
+        self.assertEqual(len(a["all_positive_chains"]), 32)
+        self.assertEqual(a["accepted_historical_exceptions"], [])
         self.assertEqual(a["unexpected_unattested"], [])
         self.assertEqual(a["stale_policy_exceptions"], [])
 
@@ -160,7 +157,7 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertIn("signature_check=not_run", proc.stdout)
         self.assertIn("installed union:  32/32", proc.stdout)
 
-    def test_live_snapshot_strict_attestations_fails_closed(self) -> None:
+    def test_live_snapshot_strict_attestations_passes(self) -> None:
         proc = _run_cli(
             "--bom",
             str(BOM_PATH),
@@ -171,14 +168,14 @@ class TestLiveSnapshot(unittest.TestCase):
             "--strict-attestations",
             "--json",
         )
-        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         report = json.loads(proc.stdout)
-        self.assertFalse(report["ok"])
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["errors"], [])
         self.assertEqual(report["attestations"]["mode"], "strict")
         self.assertEqual(report["attestations"]["signature_check"], "not_run")
-        self.assertTrue(any("Strict attestation gate failed" in e for e in report["errors"]))
-        for mod in ("check", "codec", "collections", "kernels", "observe", "state", "tasks"):
-            self.assertIn(mod, proc.stderr)
+        self.assertEqual(report["attestations"]["declared_attested_count"], 32)
+        self.assertEqual(report["attestations"]["all_positive_chains_count"], 32)
 
 
 class TestNegativeFixtures(unittest.TestCase):
@@ -193,6 +190,42 @@ class TestNegativeFixtures(unittest.TestCase):
         p = self.tmp / name
         p.write_text(content, encoding="utf-8")
         return p
+
+    def test_strict_attestations_fails_closed_on_unattested_fixture(self) -> None:
+        bom = _make_bom(
+            [
+                _lib("root", [], attested=True),
+                _lib("legacy", ["root"], attested=False, provenance="legacy-release"),
+            ]
+        )
+        wf = _make_workflow([{"name": "s1", "modules": "root legacy", "exercised": "root legacy"}])
+        policy = {
+            "schema_version": 1,
+            "require_full_installed_coverage": True,
+            "require_full_exercised_coverage": False,
+            "historical_attestation_exceptions": [
+                {
+                    "module": "legacy",
+                    "tag": "v0.1.0",
+                    "provenance": "legacy-release",
+                    "reason": "Historical release fixture.",
+                }
+            ],
+        }
+        bom_p = self._write("bom.json", json.dumps(bom))
+        wf_p = self._write("smoke.yml", wf)
+        pol_p = self._write("policy.json", json.dumps(policy))
+        proc = _run_cli(
+            "--bom", str(bom_p), "--workflow", str(wf_p), "--policy", str(pol_p),
+            "--strict-attestations", "--json",
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        report = json.loads(proc.stdout)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["attestations"]["mode"], "strict")
+        self.assertEqual(report["attestations"]["signature_check"], "not_run")
+        self.assertTrue(any("Strict attestation gate failed" in e for e in report["errors"]))
+        self.assertIn("legacy", proc.stderr)
 
     def test_shortest_cycle_detected_and_fails_closed(self) -> None:
         # Graph has BOTH a 4-node cycle (a->b->c->d->a) AND a shorter 2-node cycle (b->c->b).
