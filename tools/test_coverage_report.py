@@ -116,13 +116,13 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["errors"], [])
 
-        # Exact snapshot oracle: 32 / 200 / 273 / 32 / 32 (all SLSA-attested)
+        # Exact snapshot oracle: 38 / 237 / 337 / 38 / 38 (all SLSA-attested)
         g = report["graph"]
         self.assertTrue(g["acyclic"])
         self.assertTrue(g["complete"])
-        self.assertEqual(g["nodes_count"], 32)
-        self.assertEqual(g["direct_edges_count"], 200)
-        self.assertEqual(g["transitive_pairs_count"], 273)
+        self.assertEqual(g["nodes_count"], 38)
+        self.assertEqual(g["direct_edges_count"], 237)
+        self.assertEqual(g["transitive_pairs_count"], 337)
         self.assertEqual(g["missing_dependencies"], [])
         self.assertIsNone(g["shortest_cycle"])
 
@@ -130,24 +130,24 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertEqual(a["source"], "bom_metadata_flags")
         self.assertEqual(a["signature_check"], "not_run")
         self.assertEqual(a["mode"], "informative")
-        self.assertEqual(a["declared_attested_count"], 32)
+        self.assertEqual(a["declared_attested_count"], 38)
         self.assertEqual(a["declared_unattested_count"], 0)
         self.assertEqual(a["declared_unattested_modules"], [])
-        self.assertEqual(a["all_positive_chains_count"], 32)
-        self.assertEqual(len(a["all_positive_chains"]), 32)
+        self.assertEqual(a["all_positive_chains_count"], 38)
+        self.assertEqual(len(a["all_positive_chains"]), 38)
         self.assertEqual(a["accepted_historical_exceptions"], [])
         self.assertEqual(a["unexpected_unattested"], [])
         self.assertEqual(a["stale_policy_exceptions"], [])
 
-        # Clean-room smoke union: 32/32 installed, 7 scenarios including energy & quantum.
+        # Clean-room smoke union: 38/38 installed, 9 scenarios including Wave 8 libraries.
         s = report["smoke_coverage"]
-        self.assertEqual(s["scenario_count"], 7)
-        self.assertEqual(s["total_modules"], 32)
-        self.assertEqual(s["installed_union_count"], 32)
+        self.assertEqual(s["scenario_count"], 9)
+        self.assertEqual(s["total_modules"], 38)
+        self.assertEqual(s["installed_union_count"], 38)
         self.assertEqual(s["missing_installed"], [])
-        self.assertIn("energy", s["exercised_union"])
-        self.assertIn("quantum", s["exercised_union"])
-        self.assertGreaterEqual(s["exercised_union_count"], 26)
+        for mod in ("energy", "quantum", "calendar", "currency", "otlphttp", "schemabridge", "mcpbridge", "edge_demo"):
+            self.assertIn(mod, s["exercised_union"])
+        self.assertGreaterEqual(s["exercised_union_count"], 33)
         for sc in s["scenarios"]:
             self.assertTrue(set(sc["exercised_modules"]).issubset(set(sc["installed_modules"])))
 
@@ -155,7 +155,7 @@ class TestLiveSnapshot(unittest.TestCase):
         proc = _run_cli("--bom", str(BOM_PATH), "--workflow", str(WORKFLOW_PATH))
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertIn("signature_check=not_run", proc.stdout)
-        self.assertIn("installed union:  32/32", proc.stdout)
+        self.assertIn("installed union:  38/38", proc.stdout)
 
     def test_live_snapshot_strict_attestations_passes(self) -> None:
         proc = _run_cli(
@@ -174,8 +174,8 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertEqual(report["errors"], [])
         self.assertEqual(report["attestations"]["mode"], "strict")
         self.assertEqual(report["attestations"]["signature_check"], "not_run")
-        self.assertEqual(report["attestations"]["declared_attested_count"], 32)
-        self.assertEqual(report["attestations"]["all_positive_chains_count"], 32)
+        self.assertEqual(report["attestations"]["declared_attested_count"], 38)
+        self.assertEqual(report["attestations"]["all_positive_chains_count"], 38)
 
 
 class TestNegativeFixtures(unittest.TestCase):

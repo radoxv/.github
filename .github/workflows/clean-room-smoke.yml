@@ -82,6 +82,12 @@ jobs:
           - name: quantum
             modules: quantum
             exercised: base collections kernels observe quantum wire
+          - name: calendar-currency-bridges
+            modules: calendar currency otlphttp schemabridge
+            exercised: base calendar codec currency kernels observe otlphttp schemabridge
+          - name: edge-mcp
+            modules: mcpbridge edge_demo
+            exercised: base codec edge_demo mcpbridge observe schemabridge syncdata
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
