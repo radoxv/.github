@@ -106,6 +106,23 @@
       "provenance": "slsa-github-actions"
     },
     {
+      "repo": "radoxv/calendar",
+      "module": "calendar",
+      "tag": "v0.1.0",
+      "commit_sha": "16c3c031f5e24825785fc55a49226e17f6e8ef09",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "calendar-0.1.0.tar.gz",
+      "tarball_sha256": "78da72205c791b4185eabe8f997faee2011cf29d88a3f9a4ba0c68ead744e869",
+      "dependencies": [
+        "base",
+        "kernels",
+        "tasks"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
       "repo": "radoxv/check",
       "module": "check",
       "tag": "v0.2.0",
@@ -170,6 +187,59 @@
         "kernels",
         "memory",
         "tensor"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/currency",
+      "module": "currency",
+      "tag": "v0.1.0",
+      "commit_sha": "10bf0c1fb0c3d811c8127c1aec59b142a0ccfde6",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "currency-0.1.0.tar.gz",
+      "tarball_sha256": "9a10187e6f7a325099a36cfe9fa188a7d3b76480c1b142d81c7cee7a6eab172c",
+      "dependencies": [
+        "base",
+        "kernels"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/edge_demo",
+      "module": "edge_demo",
+      "tag": "v0.1.1",
+      "commit_sha": "8b33dc8b737c04e2ef4a96b1c16cb0c913b2927f",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "edge_demo-0.1.1.tar.gz",
+      "tarball_sha256": "a04aa1cb2f753dc8eb6b43f3ddad187ce997ef6ff07411c447d7c7cd958e5b25",
+      "dependencies": [
+        "base",
+        "bench",
+        "check",
+        "codec",
+        "collections",
+        "embedded",
+        "energy",
+        "flow",
+        "inspect",
+        "kernels",
+        "linalg",
+        "memory",
+        "observations",
+        "observe",
+        "otlphttp",
+        "security",
+        "simulation",
+        "state",
+        "storage",
+        "syncdata",
+        "tasks",
+        "tensor",
+        "wire"
       ],
       "slsa_attested": true,
       "provenance": "slsa-github-actions"
@@ -339,6 +409,23 @@
       "provenance": "slsa-github-actions"
     },
     {
+      "repo": "radoxv/mcpbridge",
+      "module": "mcpbridge",
+      "tag": "v0.1.0",
+      "commit_sha": "6260e1505e1ac6cf8bf53e314208eac959494514",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "mcpbridge-0.1.0.tar.gz",
+      "tarball_sha256": "7de6249b274f67e3f26824b4c2a9456264a1276d55ce408638f9c80bd618102d",
+      "dependencies": [
+        "ai",
+        "base",
+        "schemabridge"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
       "repo": "radoxv/memory",
       "module": "memory",
       "tag": "v0.2.0",
@@ -380,6 +467,24 @@
       "tarball_sha256": "15f914c668ba387d9b371ede472b1666bcf4cd2b1121c7d82fe776c991dcac1b",
       "dependencies": [
         "base"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/otlphttp",
+      "module": "otlphttp",
+      "tag": "v0.1.0",
+      "commit_sha": "df90d8d2040c301a87845aa1e31a2d0335d920ee",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "otlphttp-0.1.0.tar.gz",
+      "tarball_sha256": "070d38b2afc5f6a314374cd335a10bba0e5a6668c271a17896b7b3d7837ebe19",
+      "dependencies": [
+        "base",
+        "codec",
+        "observe",
+        "tasks"
       ],
       "slsa_attested": true,
       "provenance": "slsa-github-actions"
@@ -454,6 +559,22 @@
         "state",
         "storage",
         "wire"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
+      "repo": "radoxv/schemabridge",
+      "module": "schemabridge",
+      "tag": "v0.1.0",
+      "commit_sha": "edc4c35b21dffd79fa3cb9470d183443b4a4cfbd",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "schemabridge-0.1.0.tar.gz",
+      "tarball_sha256": "5631bc2cf8547d66d54c8a53207bdd6dd7650756626a672a10cff11894bb8d8b",
+      "dependencies": [
+        "base",
+        "codec"
       ],
       "slsa_attested": true,
       "provenance": "slsa-github-actions"

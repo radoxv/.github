@@ -156,11 +156,11 @@ machine-readable Bill of Materials for released `radoxv` V libraries:
 
 ### Provenance transparency
 
-All 32 library releases currently pinned in `ecosystem/versions.json` are
+All 38 library releases currently pinned in `ecosystem/versions.json` are
 published through the shared `v-library-release.yml` workflow with GitHub
 Actions SLSA v1 build provenance attestations (`slsa-github-actions`), so
 `ecosystem/coverage-policy.json` carries zero historical unattested exceptions
-and all 32 transitive dependency chains are attestation-positive.
+and all 38 transitive dependency chains are attestation-positive.
 
 Every release tarball SHA-256 digest is pinned in `ecosystem/versions.json` and
 verifiable against reproducible builds from `tools/package.sh`.
