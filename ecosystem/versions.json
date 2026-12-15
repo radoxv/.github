@@ -307,12 +307,12 @@
     {
       "repo": "radoxv/kernels",
       "module": "kernels",
-      "tag": "v0.3.0",
-      "commit_sha": "af80f1ca18aa9942fb46a02020abd8c85f9ffee4",
+      "tag": "v0.3.1",
+      "commit_sha": "4f00e72b54fe76342b03c58367a7685128ddc840",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "kernels-0.3.0.tar.gz",
-      "tarball_sha256": "94ec4126da488362dc5896d4cb538bfdfe9720396d416c0ca567250b52a3bb8e",
+      "tarball": "kernels-0.3.1.tar.gz",
+      "tarball_sha256": "210a8dca3e37839dfc017a9dab5e8483adb7c7295b8f674863ca0d8088fbaacc",
       "dependencies": [
         "base",
         "memory"

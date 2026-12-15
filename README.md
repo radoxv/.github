@@ -47,6 +47,16 @@ prefix. If you also set `vlint_sha256`, the archive must match that digest
 as well. An explicit digest is required for pinned releases that do not
 publish `SHA256SUMS`.
 
+Both [`v-library-ci.yml`](.github/workflows/v-library-ci.yml) and
+[`v-library-release.yml`](.github/workflows/v-library-release.yml) (plus
+[`clean-room-smoke.yml`](.github/workflows/clean-room-smoke.yml) and the
+reusable composite action [`actions/setup-v`](actions/setup-v/action.yml) for
+custom jobs) install the official prebuilt `vlang/v` release archive matching
+`.v-version`, verified fail-closed against the GitHub Release asset SHA-256
+digest (and optional `v_sha256` input) and cached via `actions/cache`. This
+avoids unpinned `vlang/vc` source-bootstrap drift on cold caches across Linux
+and Windows.
+
 If the library imports other V modules, pass `v_deps` under the caller job's
 `with:`:
 
