@@ -146,17 +146,11 @@ machine-readable Bill of Materials for released `radoxv` V libraries:
 
 ### Provenance transparency
 
-Releases published through the shared `v-library-release.yml` workflow include
-GitHub Actions SLSA v1 build provenance attestations (`slsa-github-actions`).
-Seven historical releases are retained without retroactive re-tagging:
-
-- 6 releases published prior to shared `v-library-release.yml` adoption
-  (`check@v0.1.0`, `codec@v0.1.1`, `collections@v0.1.1`,
-  `observe@v0.1.0`, `state@v0.1.0`, `tasks@v0.1.1` — `pre-release-workflow`).
-- 1 release (`kernels@v0.2.1` — `manual-reproducible-upload`) whose initial
-  automated workflow failed on dated `CHANGELOG.md` headings prior to
-  `v-library-release.yml@v1.0.2` and whose assets were uploaded from
-  `tools/package.sh`.
+All 32 library releases currently pinned in `ecosystem/versions.json` are
+published through the shared `v-library-release.yml` workflow with GitHub
+Actions SLSA v1 build provenance attestations (`slsa-github-actions`), so
+`ecosystem/coverage-policy.json` carries zero historical unattested exceptions
+and all 32 transitive dependency chains are attestation-positive.
 
 Every release tarball SHA-256 digest is pinned in `ecosystem/versions.json` and
 verifiable against reproducible builds from `tools/package.sh`.

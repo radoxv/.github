@@ -2,48 +2,5 @@
   "schema_version": 1,
   "require_full_installed_coverage": true,
   "require_full_exercised_coverage": false,
-  "historical_attestation_exceptions": [
-    {
-      "module": "check",
-      "tag": "v0.1.0",
-      "provenance": "pre-release-workflow",
-      "reason": "Historical release published prior to shared v-library-release.yml adoption; retained without retroactive re-tagging."
-    },
-    {
-      "module": "codec",
-      "tag": "v0.1.1",
-      "provenance": "pre-release-workflow",
-      "reason": "Historical release published prior to shared v-library-release.yml adoption; retained without retroactive re-tagging."
-    },
-    {
-      "module": "collections",
-      "tag": "v0.1.1",
-      "provenance": "pre-release-workflow",
-      "reason": "Historical release published prior to shared v-library-release.yml adoption; retained without retroactive re-tagging."
-    },
-    {
-      "module": "kernels",
-      "tag": "v0.2.1",
-      "provenance": "manual-reproducible-upload",
-      "reason": "Historical release uploaded from tools/package.sh prior to dated CHANGELOG.md fix in v-library-release.yml@v1.0.2."
-    },
-    {
-      "module": "observe",
-      "tag": "v0.1.0",
-      "provenance": "pre-release-workflow",
-      "reason": "Historical release published prior to shared v-library-release.yml adoption; retained without retroactive re-tagging."
-    },
-    {
-      "module": "state",
-      "tag": "v0.1.0",
-      "provenance": "pre-release-workflow",
-      "reason": "Historical release published prior to shared v-library-release.yml adoption; retained without retroactive re-tagging."
-    },
-    {
-      "module": "tasks",
-      "tag": "v0.1.1",
-      "provenance": "pre-release-workflow",
-      "reason": "Historical release published prior to shared v-library-release.yml adoption; retained without retroactive re-tagging."
-    }
-  ]
+  "historical_attestation_exceptions": []
 }
