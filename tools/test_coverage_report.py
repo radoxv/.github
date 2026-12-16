@@ -139,15 +139,16 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertEqual(a["unexpected_unattested"], [])
         self.assertEqual(a["stale_policy_exceptions"], [])
 
-        # Clean-room smoke union: 38/38 installed, 9 scenarios including Wave 8 libraries.
+        # Clean-room smoke union: 38/38 installed and 38/38 directly exercised across 9 scenarios.
         s = report["smoke_coverage"]
         self.assertEqual(s["scenario_count"], 9)
         self.assertEqual(s["total_modules"], 38)
         self.assertEqual(s["installed_union_count"], 38)
         self.assertEqual(s["missing_installed"], [])
-        for mod in ("energy", "quantum", "calendar", "currency", "otlphttp", "schemabridge", "mcpbridge", "edge_demo"):
+        for mod in ("ai", "app", "compute", "memory", "search", "state", "energy", "quantum", "calendar", "currency", "otlphttp", "schemabridge", "mcpbridge", "edge_demo"):
             self.assertIn(mod, s["exercised_union"])
-        self.assertGreaterEqual(s["exercised_union_count"], 33)
+        self.assertEqual(s["exercised_union_count"], 38)
+        self.assertEqual(s["missing_exercised"], [])
         for sc in s["scenarios"]:
             self.assertTrue(set(sc["exercised_modules"]).issubset(set(sc["installed_modules"])))
 

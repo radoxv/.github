@@ -43,7 +43,10 @@ jobs:
           python3 tools/coverage_report.py \
             --bom ecosystem/versions.json \
             --workflow .github/workflows/clean-room-smoke.yml \
-            --policy ecosystem/coverage-policy.json
+            --policy ecosystem/coverage-policy.json \
+            --strict-attestations \
+            --require-full-smoke-coverage \
+            --require-full-exercised-coverage
           python3 -m unittest discover -s tools -v
           V_VERSION=$(python3 -I - <<'PY'
           import json
@@ -71,8 +74,8 @@ jobs:
             modules: tensor linalg science
             exercised: base kernels linalg science tensor
           - name: ai
-            modules: ai
-            exercised: ai base codec
+            modules: ai app compute memory search state
+            exercised: ai app base codec collections compute flow inspect kernels memory observe search security state storage tensor
           - name: robotics
             modules: robotics
             exercised: base codec geometry inspect iot kernels observations observe robotics security simulation storage
