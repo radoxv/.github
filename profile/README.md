@@ -2,12 +2,11 @@
 
 Resource-bounded libraries for **V**, built around explicit limits,
 clear ownership, and an acyclic dependency graph. Every library targets
-both default GC and `-gc none` on a pinned **V 0.5.3** baseline (early
-`v0.1.x`–`v0.2.x` releases).
+both default GC and `-gc none` on a pinned **V 0.5.3** baseline (`v0.1.x`–`v0.4.x` releases).
 
 ![V 0.5.3](https://img.shields.io/badge/V-0.5.3-5D87BF?style=flat-square)
 ![Memory](https://img.shields.io/badge/memory-GC%20%2B%20--gc%20none-2E7D32?style=flat-square)
-![Libraries](https://img.shields.io/badge/libraries-32%20published-1565C0?style=flat-square)
+![Libraries](https://img.shields.io/badge/libraries-38%20published-1565C0?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-455A64?style=flat-square)
 [![Sponsor](https://img.shields.io/badge/sponsor-rad--ox-EA4AAA?style=flat-square&logo=githubsponsors)](https://github.com/sponsors/rad-ox)
 
@@ -34,12 +33,12 @@ enforces its own downward-only acyclic imports via `v.mod` and
 
 | Domain Group | Libraries | Focus |
 | :--- | :--- | :--- |
-| **Foundations** | [`base`](https://github.com/radoxv/base) · [`memory`](https://github.com/radoxv/memory) | Errors, context, clocks, budgets, buffers, arenas, pools |
+| **Foundations** | [`base`](https://github.com/radoxv/base) · [`memory`](https://github.com/radoxv/memory) · [`calendar`](https://github.com/radoxv/calendar) · [`currency`](https://github.com/radoxv/currency) | Errors, context, clocks, budgets, buffers, arenas, pools, civil dates/timezones, exact money/FX |
 | **Quality & Structures** | [`check`](https://github.com/radoxv/check) · [`collections`](https://github.com/radoxv/collections) | Property testing, fuzzing, bounded containers and indexes |
-| **Data, Concurrency & Streaming** | [`codec`](https://github.com/radoxv/codec) · [`tasks`](https://github.com/radoxv/tasks) · [`storage`](https://github.com/radoxv/storage) · [`flow`](https://github.com/radoxv/flow) · [`query`](https://github.com/radoxv/query) | Schemas, actors/workers, KV/WAL/MVCC storage, streaming, queries |
+| **Data, Concurrency & Streaming** | [`codec`](https://github.com/radoxv/codec) · [`schemabridge`](https://github.com/radoxv/schemabridge) · [`tasks`](https://github.com/radoxv/tasks) · [`storage`](https://github.com/radoxv/storage) · [`flow`](https://github.com/radoxv/flow) · [`query`](https://github.com/radoxv/query) | Schemas, JSON/OpenAPI/Protobuf bridges, actors/workers, KV/WAL/MVCC storage, streaming, queries |
 | **Kernels & Benchmarks** | [`kernels`](https://github.com/radoxv/kernels) · [`bench`](https://github.com/radoxv/bench) | Numeric/bit/SIMD kernels, statistical benchmarking |
-| **Observability, Security & IoT** | [`observe`](https://github.com/radoxv/observe) · [`security`](https://github.com/radoxv/security) · [`wire`](https://github.com/radoxv/wire) · [`iot`](https://github.com/radoxv/iot) | Tracing/logging, crypto/capabilities, protocols, device fleets |
-| **AI, Tensors & Search** | [`tensor`](https://github.com/radoxv/tensor) · [`compute`](https://github.com/radoxv/compute) · [`search`](https://github.com/radoxv/search) · [`ai`](https://github.com/radoxv/ai) | Strided tensors, execution plans, BM25/HNSW search, AI runtime |
+| **Observability, Security & IoT** | [`observe`](https://github.com/radoxv/observe) · [`otlphttp`](https://github.com/radoxv/otlphttp) · [`security`](https://github.com/radoxv/security) · [`wire`](https://github.com/radoxv/wire) · [`iot`](https://github.com/radoxv/iot) · [`edge_demo`](https://github.com/radoxv/edge_demo) | Tracing/logging, OTLP/HTTP export, crypto/capabilities, protocols, device fleets, reference edge relay |
+| **AI, Tensors & Search** | [`tensor`](https://github.com/radoxv/tensor) · [`compute`](https://github.com/radoxv/compute) · [`search`](https://github.com/radoxv/search) · [`ai`](https://github.com/radoxv/ai) · [`mcpbridge`](https://github.com/radoxv/mcpbridge) | Strided tensors, execution plans, BM25/HNSW search, AI runtime, MCP/JSON-RPC bridge |
 | **Runtime, Embedded & Analysis** | [`state`](https://github.com/radoxv/state) · [`app`](https://github.com/radoxv/app) · [`embedded`](https://github.com/radoxv/embedded) · [`inspect`](https://github.com/radoxv/inspect) | State machines/workflows, app runtime, HAL/RTOS, static analysis |
 | **Sensors, Sync & Energy** | [`observations`](https://github.com/radoxv/observations) · [`syncdata`](https://github.com/radoxv/syncdata) · [`energy`](https://github.com/radoxv/energy) | Dimensional telemetry, CRDTs/Raft sync, power and carbon budgets |
 | **Math, Physics & Scientific** | [`linalg`](https://github.com/radoxv/linalg) · [`geometry`](https://github.com/radoxv/geometry) · [`simulation`](https://github.com/radoxv/simulation) · [`quantum`](https://github.com/radoxv/quantum) · [`science`](https://github.com/radoxv/science) · [`robotics`](https://github.com/radoxv/robotics) | Linear algebra/autodiff, geometry, DES, quantum circuits, solvers, robotics |
@@ -49,12 +48,14 @@ enforces its own downward-only acyclic imports via `v.mod` and
 ## Library Catalog
 
 <details open>
-<summary><strong>Foundations</strong> — 2 published</summary>
+<summary><strong>Foundations</strong> — 4 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
 | [`radoxv/base`](https://github.com/radoxv/base) | Zero-dependency root library: domain value types, structured errors, validation, resource budgets, monotonic context, clocks, typed config, and timing profiles. |
 | [`radoxv/memory`](https://github.com/radoxv/memory) | Owned buffers, views, aligned allocations, bounded arenas, object and buffer pools, data-oriented layouts, memory-mapped files, and virtual memory adapters. |
+| [`radoxv/calendar`](https://github.com/radoxv/calendar) | Civil dates, wall times, IANA/TZif timezone transitions, business-day calendars, and ISO-8601 parsing/formatting with explicit ambiguity policies. |
+| [`radoxv/currency`](https://github.com/radoxv/currency) | Exact decimal monetary amounts, ISO-4217 currencies, explicit rounding policies, deterministic FX quotes, and multi-currency ledgers. |
 
 </details>
 
@@ -69,11 +70,12 @@ enforces its own downward-only acyclic imports via `v.mod` and
 </details>
 
 <details>
-<summary><strong>Data, Concurrency &amp; Streaming</strong> — 5 published</summary>
+<summary><strong>Data, Concurrency &amp; Streaming</strong> — 6 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
 | [`radoxv/codec`](https://github.com/radoxv/codec) | Schemas, bounded binary framing, strict JSON, Protobuf/CBOR schema codecs, pinned Unicode text, bounded streaming compression, and C ABI helpers. |
+| [`radoxv/schemabridge`](https://github.com/radoxv/schemabridge) | Lossless schema bridges translating `codec.schema` definitions to/from JSON Schema, OpenAPI, and Protobuf descriptors with fail-closed fidelity checks. |
 | [`radoxv/tasks`](https://github.com/radoxv/tasks) | Structured tasks, worker pools, work-stealing, cancelable byte I/O, reactor, supervised actors, timers/schedules, and resilience primitives. |
 | [`radoxv/storage`](https://github.com/radoxv/storage) | Transactional KV store, CRC32C append-only journal with snapshots, fixed-size pager, WAL with redo/undo recovery, B+tree/LSM indexes, and MVCC snapshots. |
 | [`radoxv/flow`](https://github.com/radoxv/flow) | Bounded backpressure channels, fused batch pipelines, monotonic checkpoints, tumbling/sliding/session windows, and offline-spooled telemetry. |
@@ -92,19 +94,21 @@ enforces its own downward-only acyclic imports via `v.mod` and
 </details>
 
 <details>
-<summary><strong>Observability, Security &amp; IoT</strong> — 4 published</summary>
+<summary><strong>Observability, Security &amp; IoT</strong> — 6 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
 | [`radoxv/observe`](https://github.com/radoxv/observe) | W3C Trace Context propagation, policy-driven secret redaction, structured logging, bounded-cardinality meters, deterministic tracing, and JSONL/Prometheus sinks. |
+| [`radoxv/otlphttp`](https://github.com/radoxv/otlphttp) | Bounded OTLP/HTTP JSON exporter for `observe` spans, metrics, and logs with backpressure, retry backoff, and TLS/redaction enforcement. |
 | [`radoxv/security`](https://github.com/radoxv/security) | Cryptographic primitives, provider-backed post-quantum KEM/signature adapters, best-effort zeroized secrets, identities, capabilities, policy evaluation, attestation, sandbox adapters, scanning, and privacy redaction. |
 | [`radoxv/wire`](https://github.com/radoxv/wire) | Networking and industrial protocol adapters: framing/TLS policy, HTTP, RPC, messaging, MQTT 5, CoAP, BLE, Thread, Matter, LoRaWAN, Modbus, OPC UA, CAN, DDS, mDNS/DNS-SD discovery, and NTP/PTP time sync. |
 | [`radoxv/iot`](https://github.com/radoxv/iot) | Device lifecycle, registry, provisioning, digital twins, A/B firmware updates, fleet rollouts, gateways, offline spools, health diagnostics, LwM2M management, and robotics fleet views. |
+| [`radoxv/edge_demo`](https://github.com/radoxv/edge_demo) | End-to-end reference edge telemetry relay combining `wire`, `storage`, `flow`, `syncdata`, `security`, `observe`, and crash-restart persistence under `-gc none`. |
 
 </details>
 
 <details>
-<summary><strong>AI, Tensors &amp; Search</strong> — 4 published</summary>
+<summary><strong>AI, Tensors &amp; Search</strong> — 5 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
@@ -112,6 +116,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 | [`radoxv/compute`](https://github.com/radoxv/compute) | Compute device discovery, cost models, pinned/staged buffers, fences, and execution plans (`compute.plan`) over `radoxv/tensor`. |
 | [`radoxv/search`](https://github.com/radoxv/search) | BM25 full-text inverted indexes, HNSW approximate nearest-neighbor graphs, product quantization, and hybrid lexical/vector retrieval. |
 | [`radoxv/ai`](https://github.com/radoxv/ai) | 22-module AI runtime and guardrails stack: model registries, tokenizers, paged KV cache, local tensor inference, streaming generation, constrained structured output, retrieval, guardrails, typed tool calling, replayable runs, training adapters, serving, skills, agents, edge/tiny, offline embodied/VLA/world adapters, and evaluation JSONL export (`ai.eval`). |
+| [`radoxv/mcpbridge`](https://github.com/radoxv/mcpbridge) | Bounded Model Context Protocol (MCP) JSON-RPC 2.0 stdio/framing bridge exposing `ai` tools and `schemabridge` schemas with explicit authorization and `-gc none` safety. |
 
 </details>
 
@@ -158,7 +163,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 
 - **Acyclic imports:** each repository verifies its allowed dependency boundary (`check_imports.py`) and builds as an external `VMODULES` consumer (`ext-probe`).
 - **Checked boundaries & explicit cleanup:** configuration structs reject `.unset` policies and invalid bounds on checked entry points; owning types release resources idempotently via `destroy()` or `close()`.
-- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (20 of 32 in CI).
+- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (23 of 38 in CI).
 
 <details>
 <summary><strong>Shared workflows &amp; assurance tooling</strong></summary>
