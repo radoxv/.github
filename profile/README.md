@@ -54,7 +54,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 | :--- | :--- |
 | [`radoxv/base`](https://github.com/radoxv/base) | Zero-dependency root library: domain value types, structured errors, validation, resource budgets, monotonic context, clocks, typed config, and timing profiles. |
 | [`radoxv/memory`](https://github.com/radoxv/memory) | Owned buffers, views, aligned allocations, bounded arenas, object and buffer pools, data-oriented layouts, memory-mapped files, and virtual memory adapters. |
-| [`radoxv/calendar`](https://github.com/radoxv/calendar) | Civil dates, wall times, IANA/TZif timezone transitions, business-day calendars, and ISO-8601 parsing/formatting with explicit ambiguity policies. |
+| [`radoxv/calendar`](https://github.com/radoxv/calendar) | Civil dates, wall times, IANA/TZif timezone transitions, horizon-bounded cron scheduling, and RFC 5545 monthly recurrence rules (`calendar.rrule`) with explicit ambiguity policies. |
 | [`radoxv/currency`](https://github.com/radoxv/currency) | Exact decimal monetary amounts, ISO-4217 currencies, explicit rounding policies, deterministic FX quotes, and multi-currency ledgers. |
 
 </details>
@@ -128,7 +128,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 | [`radoxv/state`](https://github.com/radoxv/state) | Finite state machines, guarded transitions, and journal-backed step workflows with crash recovery and idempotent replay. |
 | [`radoxv/app`](https://github.com/radoxv/app) | Application runtime: lifecycle/event loop, UI tree, terminal cell renderer, media buffers, generational ECS, structured documents, and capability-gated plugins. |
 | [`radoxv/embedded`](https://github.com/radoxv/embedded) | Board capability profiles, capability-gated HAL, calibrated sensor drivers, bounded RTOS queues and event flags, static memory pools, software heartbeat watchdogs, and NOR flash geometry/wear tracking. |
-| [`radoxv/inspect`](https://github.com/radoxv/inspect) | Static source/AST analysis, architectural DAG auditing, API surface diffing, effect/lifetime checks, build/artifact profiles, and bounded specification checking. |
+| [`radoxv/inspect`](https://github.com/radoxv/inspect) | Static source/AST analysis, architectural DAG auditing, API surface diffing, effect/lifetime checks, pure-V ecosystem BOM auditing (`inspect.bom`), build/artifact profiles, and bounded specification checking. |
 
 </details>
 
@@ -157,13 +157,22 @@ enforces its own downward-only acyclic imports via `v.mod` and
 
 </details>
 
+<details>
+<summary><strong>Optional Native Runtime Adapters</strong> — outside core BOM closure (1 published)</summary>
+
+| Repository | Scope |
+| :--- | :--- |
+| [`radoxv/ortcpu`](https://github.com/radoxv/ortcpu) | Optional ONNX Runtime C API v32 (`v1.32.0`) CPU `f64` inference provider for `radoxv/ai` with SHA-256-verified archive fetching (`tools/fetch_ort.py`), zero-allocation `ModelProto` policy inspection, quiescent teardown, and separated Lease/copy/native-arena/RSS memory accounting. Kept separate from `ai`'s core pure-V dependency closure. |
+
+</details>
+
 ---
 
 ## Engineering & Verification
 
 - **Acyclic imports:** each repository verifies its allowed dependency boundary (`check_imports.py`) and builds as an external `VMODULES` consumer (`ext-probe`).
 - **Checked boundaries & explicit cleanup:** configuration structs reject `.unset` policies and invalid bounds on checked entry points; owning types release resources idempotently via `destroy()` or `close()`.
-- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (23 of 38 in CI).
+- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (30 of 38 core libraries in CI, plus optional `ortcpu`).
 
 <details>
 <summary><strong>Shared workflows &amp; assurance tooling</strong></summary>
