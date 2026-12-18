@@ -30,6 +30,12 @@ Read linked fixes and closure reasons; a matching symptom is not proof of a matc
    ```
 
    Use the flags that expose the defect and include relevant sanitizer environment settings.
+   For Linux GCC ThreadSanitizer repros under `-gc none`, disable ASLR and pass explicit `TSAN_OPTIONS` (mirroring `allocator_may_return_null=1` when the repro exercises intentional OOM bounds):
+
+   ```sh
+   v -nocache -gc none -cc gcc -cflags "-O1 -g -fno-omit-frame-pointer -fsanitize=thread" -o repro_tsan repro.v
+   TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 setarch "$(uname -m)" -R ./repro_tsan
+   ```
 3. Quote the exact diagnostic (LSan, ASan, UBSan, or compiler) and the decisive lines
    of generated C, not a full C dump. If no relevant C is emitted, say so.
    Strip personal paths from diagnostics, snippets, and `v doctor` output.
