@@ -331,16 +331,36 @@ jobs:
                   archive = Path(td) / asset_name
                   stage = Path(td) / "stage"
                   stage.mkdir()
-                  h = hashlib.sha256()
-                  req = urllib.request.Request(dl_url, headers={"User-Agent": "radoxv-prebuilt-v-setup"})
-                  with urllib.request.urlopen(req, timeout=120) as resp, open(archive, "wb") as out:
-                      while True:
-                          chunk = resp.read(1024 * 1024)
-                          if not chunk:
-                              break
-                          h.update(chunk)
-                          out.write(chunk)
-                  actual_sha = h.hexdigest()
+                  last_dl_err = None
+                  actual_sha = ""
+                  for attempt in range(3):
+                      h = hashlib.sha256()
+                      req = urllib.request.Request(dl_url, headers={"User-Agent": "radoxv-prebuilt-v-setup"})
+                      try:
+                          with urllib.request.urlopen(req, timeout=120) as resp, open(archive, "wb") as out:
+                              while True:
+                                  chunk = resp.read(1024 * 1024)
+                                  if not chunk:
+                                      break
+                                  h.update(chunk)
+                                  out.write(chunk)
+                          actual_sha = h.hexdigest()
+                          last_dl_err = None
+                          break
+                      except urllib.error.HTTPError as err:
+                          if err.code in (429, 500, 502, 503, 504) and attempt < 2:
+                              last_dl_err = err
+                              time.sleep(2 * (attempt + 1))
+                              continue
+                          raise SystemExit(f"Failed to download {asset_name}: HTTP {err.code} {err.reason}")
+                      except OSError as err:
+                          if attempt < 2:
+                              last_dl_err = err
+                              time.sleep(2 * (attempt + 1))
+                              continue
+                          raise SystemExit(f"Network error downloading {asset_name}: {err}")
+                  if last_dl_err is not None:
+                      raise SystemExit(f"Failed to download {asset_name}: {last_dl_err}")
                   if actual_sha != expected_sha:
                       raise SystemExit(f"SHA-256 mismatch for {asset_name}: got {actual_sha}, expected {expected_sha}")
                   safe_extract_zip(archive, stage)
@@ -617,8 +637,9 @@ jobs:
             trap 'rm -rf -- "$download"' EXIT
             archive="$bundle.tar.gz"
             release="https://github.com/rad-ox/drift/releases/download/v${DRIFT_VER}"
-            curl -fsSL -o "$download/$archive" "$release/$archive"
-            curl -fsSL -o "$download/SHA256SUMS" "$release/SHA256SUMS"
+            curl_opts=(--connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 --retry-all-errors)
+            curl -fsSL "${curl_opts[@]}" -o "$download/$archive" "$release/$archive"
+            curl -fsSL "${curl_opts[@]}" -o "$download/SHA256SUMS" "$release/SHA256SUMS"
             (cd "$download" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
             mkdir -p -- "$install_dir"
             tar -xzf "$download/$archive" -C "$install_dir"
@@ -650,7 +671,9 @@ jobs:
           import json
           import os
           import re
+          import time
           import tomllib
+          import urllib.error
           import urllib.request
 
           try:
@@ -663,18 +686,37 @@ jobs:
 
           version = os.environ["VLINT_VER"]
           if version in ("", "latest"):
-              headers = {"Accept": "application/vnd.github+json"}
-              if token := os.environ.get("GH_TOKEN"):
-                  headers["Authorization"] = f"Bearer {token}"
-              request = urllib.request.Request(
-                  "https://api.github.com/repos/rad-ox/vlint/releases?per_page=30",
-                  headers=headers,
-              )
-              try:
-                  with urllib.request.urlopen(request, timeout=30) as response:
-                      releases = json.load(response)
-              except (OSError, ValueError) as err:
-                  raise SystemExit(f"Cannot list rad-ox/vlint releases: {err}")
+              def fetch_vlint_releases(use_token: bool) -> object:
+                  headers = {"Accept": "application/vnd.github+json"}
+                  token = os.environ.get("GH_TOKEN", "").strip()
+                  if use_token and token:
+                      headers["Authorization"] = f"Bearer {token}"
+                  last_err = None
+                  for attempt in range(3):
+                      request = urllib.request.Request(
+                          "https://api.github.com/repos/rad-ox/vlint/releases?per_page=30",
+                          headers=headers,
+                      )
+                      try:
+                          with urllib.request.urlopen(request, timeout=30) as response:
+                              return json.load(response)
+                      except urllib.error.HTTPError as err:
+                          if err.code == 403 and use_token and token:
+                              return fetch_vlint_releases(use_token=False)
+                          if err.code in (429, 500, 502, 503, 504) and attempt < 2:
+                              last_err = err
+                              time.sleep(2 * (attempt + 1))
+                              continue
+                          raise SystemExit(f"Cannot list rad-ox/vlint releases: HTTP {err.code} {err.reason}")
+                      except (OSError, ValueError) as err:
+                          if isinstance(err, OSError) and attempt < 2:
+                              last_err = err
+                              time.sleep(2 * (attempt + 1))
+                              continue
+                          raise SystemExit(f"Cannot list rad-ox/vlint releases: {err}")
+                  raise SystemExit(f"Cannot list rad-ox/vlint releases: {last_err}")
+
+              releases = fetch_vlint_releases(use_token=True)
               if not isinstance(releases, list):
                   raise SystemExit("Unexpected rad-ox/vlint release listing")
 
@@ -712,11 +754,12 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           archive="vlint-${VER}-linux-x64.tar.gz"
           release="https://github.com/rad-ox/vlint/releases/download/v${VER}"
-          curl -fsSL -o "$tmp/$archive" "$release/$archive"
+          curl_opts=(--connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 --retry-all-errors)
+          curl -fsSL "${curl_opts[@]}" -o "$tmp/$archive" "$release/$archive"
           if [[ -n "$VLINT_SHA" ]]; then
             printf '%s  %s\n' "$VLINT_SHA" "$tmp/$archive" | sha256sum --strict -c -
           fi
-          if sums_status=$(curl -fsSL -w '%{http_code}' -o "$tmp/SHA256SUMS" "$release/SHA256SUMS"); then
+          if sums_status=$(curl -fsSL "${curl_opts[@]}" -w '%{http_code}' -o "$tmp/SHA256SUMS" "$release/SHA256SUMS"); then
             # Match the exact filename after the 64 hex digits and two separator characters.
             (cd "$tmp" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
           elif [[ "$sums_status" == 404 && -n "$VLINT_SHA" && -n "$VLINT_VER" && "$VLINT_VER" != latest ]]; then

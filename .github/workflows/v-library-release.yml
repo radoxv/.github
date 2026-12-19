@@ -995,16 +995,36 @@ jobs:
                   archive = Path(td) / asset_name
                   stage = Path(td) / "stage"
                   stage.mkdir()
-                  h = hashlib.sha256()
-                  req = urllib.request.Request(dl_url, headers={"User-Agent": "radoxv-prebuilt-v-setup"})
-                  with urllib.request.urlopen(req, timeout=120) as resp, open(archive, "wb") as out:
-                      while True:
-                          chunk = resp.read(1024 * 1024)
-                          if not chunk:
-                              break
-                          h.update(chunk)
-                          out.write(chunk)
-                  actual_sha = h.hexdigest()
+                  last_dl_err = None
+                  actual_sha = ""
+                  for attempt in range(3):
+                      h = hashlib.sha256()
+                      req = urllib.request.Request(dl_url, headers={"User-Agent": "radoxv-prebuilt-v-setup"})
+                      try:
+                          with urllib.request.urlopen(req, timeout=120) as resp, open(archive, "wb") as out:
+                              while True:
+                                  chunk = resp.read(1024 * 1024)
+                                  if not chunk:
+                                      break
+                                  h.update(chunk)
+                                  out.write(chunk)
+                          actual_sha = h.hexdigest()
+                          last_dl_err = None
+                          break
+                      except urllib.error.HTTPError as err:
+                          if err.code in (429, 500, 502, 503, 504) and attempt < 2:
+                              last_dl_err = err
+                              time.sleep(2 * (attempt + 1))
+                              continue
+                          raise SystemExit(f"Failed to download {asset_name}: HTTP {err.code} {err.reason}")
+                      except OSError as err:
+                          if attempt < 2:
+                              last_dl_err = err
+                              time.sleep(2 * (attempt + 1))
+                              continue
+                          raise SystemExit(f"Network error downloading {asset_name}: {err}")
+                  if last_dl_err is not None:
+                      raise SystemExit(f"Failed to download {asset_name}: {last_dl_err}")
                   if actual_sha != expected_sha:
                       raise SystemExit(f"SHA-256 mismatch for {asset_name}: got {actual_sha}, expected {expected_sha}")
                   safe_extract_zip(archive, stage)
@@ -1358,10 +1378,11 @@ jobs:
           bundle="drift-${DRIFT_VER}-linux-x64"
           archive="${bundle}.tar.gz"
           release="https://github.com/rad-ox/drift/releases/download/v${DRIFT_VER}"
+          curl_opts=(--connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 --retry-all-errors)
           mkdir -p -- "$cache_dir"
-          curl -fsSL -o "$DRIFT_WORK/SHA256SUMS" "$release/SHA256SUMS"
+          curl -fsSL "${curl_opts[@]}" -o "$DRIFT_WORK/SHA256SUMS" "$release/SHA256SUMS"
           if [[ ! -f "$cache_dir/$archive" ]]; then
-            curl -fsSL -o "$DRIFT_WORK/$archive" "$release/$archive"
+            curl -fsSL "${curl_opts[@]}" -o "$DRIFT_WORK/$archive" "$release/$archive"
             (cd "$DRIFT_WORK" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
             cp -- "$DRIFT_WORK/$archive" "$cache_dir/$archive"
           else

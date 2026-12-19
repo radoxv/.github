@@ -128,6 +128,49 @@ class TestPrebuiltVWorkflows(unittest.TestCase):
             self.assertTrue((out3 / "v/v").is_file())
             self.assertEqual(os.stat(out3 / "v/v").st_mode & 0o777, 0o755)
 
+    def test_all_curl_downloads_enforce_timeouts_and_retries(self) -> None:
+        required_curl_flags = (
+            "--connect-timeout 15",
+            "--max-time 120",
+            "--retry 3",
+            "--retry-delay 2",
+            "--retry-all-errors",
+        )
+        for path in WORKFLOW_FILES:
+            txt = path.read_text(encoding="utf-8")
+            curl_lines = [
+                line.strip()
+                for line in txt.splitlines()
+                if re.search(r"(^|[=(]\s*)curl\s", line)
+            ]
+            if not curl_lines:
+                continue
+            for flag in required_curl_flags:
+                self.assertIn(flag, txt, msg=f"Missing {flag!r} in {path}")
+            for line in curl_lines:
+                self.assertIn(
+                    '"${curl_opts[@]}"',
+                    line,
+                    msg=f"Unprotected curl invocation in {path}: {line!r}",
+                )
+
+    def test_prebuilt_v_and_vlint_downloads_include_retry_loops(self) -> None:
+        for path in WORKFLOW_FILES:
+            txt = path.read_text(encoding="utf-8")
+            self.assertIn(
+                "Network error downloading",
+                txt,
+                msg=f"Missing archive stream retry loop in {path}",
+            )
+            self.assertIn(
+                "SHA-256 mismatch for",
+                txt,
+                msg=f"Missing fail-closed SHA-256 mismatch guard in {path}",
+            )
+        ci_txt = (REPO_ROOT / ".github/workflows/v-library-ci.yml").read_text(encoding="utf-8")
+        self.assertIn("def fetch_vlint_releases(", ci_txt)
+        self.assertIn("Cannot list rad-ox/vlint releases: HTTP", ci_txt)
+
 
 if __name__ == "__main__":
     unittest.main()
