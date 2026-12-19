@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
   "require_full_installed_coverage": true,
-  "require_full_exercised_coverage": false,
+  "require_full_exercised_coverage": true,
   "historical_attestation_exceptions": []
 }

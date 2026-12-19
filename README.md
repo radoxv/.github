@@ -24,7 +24,7 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: radoxv/.github/.github/workflows/v-library-ci.yml@a8a45ac9df90b393952265f4d144ab356530e0d4 # v1.0.5
+    uses: radoxv/.github/.github/workflows/v-library-ci.yml@4fbeb81f79b3c6e5c6227416cc13dafcedaaaef2 # v1.0.6
 ```
 
 Pin callers to an immutable full commit SHA (never `@main`). The caller supplies
@@ -34,28 +34,29 @@ canonical [`tools/check_docs.py`](tools/check_docs.py) lives in this repository.
 Documentation-only and `tools/check_docs.py`-only pull requests skip native
 and Linux quality jobs; pushes to `main` and `workflow_dispatch` always run the
 full suite so commits on `main` carry complete native and sanitizer evidence.
-`ci-gate` reports the combined result. ThreadSanitizer is opt-in
-(`run_tsan: true`).
+`ci-gate` reports the combined result. ThreadSanitizer (`run_tsan: true`) and
+multi-process restart checks (`run_restart_check: true`, invoking
+`make restart-check` on Linux) are opt-in.
 
 The static policy check reads the top-level `version` in the caller's
-`vlint.toml`. By default (`vlint_version: 'latest'`, or an empty value), CI
-uses the newest compatible stable `rad-ox/vlint` release that publishes both
-the Linux x64 archive and `SHA256SUMS`: schema 1 uses the 0.2.x or earlier
-0.x line, and schema 2 uses 0.3.0 or later. CI verifies the archive against the
-release's `SHA256SUMS`. To pin a release, set `vlint_version` without the `v`
-prefix. If you also set `vlint_sha256`, the archive must match that digest
-as well. An explicit digest is required for pinned releases that do not
-publish `SHA256SUMS`.
+`vlint.toml` and runs before sanitizer jobs so lint failures fail fast. By
+default (`vlint_version: ''`), CI uses `tools/vlint/cli-version` if present or
+the deterministic schema-pinned `rad-ox/vlint` release and SHA-256 digest
+(schema 1: `0.2.1`, schema 2: `0.3.6`), caching the archive and re-verifying
+its SHA-256 on both cache hits and misses. Pass `vlint_version: 'latest'` only
+for explicit canary resolution, or an explicit `X.Y.Z` (with optional
+`vlint_sha256`).
 
 Both [`v-library-ci.yml`](.github/workflows/v-library-ci.yml) and
 [`v-library-release.yml`](.github/workflows/v-library-release.yml) (plus
 [`clean-room-smoke.yml`](.github/workflows/clean-room-smoke.yml) and the
 reusable composite action [`actions/setup-v`](actions/setup-v/action.yml) for
 custom jobs) install the official prebuilt `vlang/v` release archive matching
-`.v-version`, verified fail-closed against the GitHub Release asset SHA-256
-digest (and optional `v_sha256` input) and cached via `actions/cache`. This
-avoids unpinned `vlang/vc` source-bootstrap drift on cold caches across Linux
-and Windows.
+`.v-version`, caching the archive and verifying its SHA-256 fail-closed on both
+cache hits and misses against the GitHub Release digest (and optional
+`v_sha256` pin) before safe extraction. DRIFT CLI archives in CI and release
+follow the same verified archive-cache pattern. This avoids unpinned `vlang/vc`
+source-bootstrap drift on cold caches across Linux and Windows.
 
 If the library imports other V modules, pass `v_deps` under the caller job's
 `with:`:
@@ -91,7 +92,7 @@ permissions:
   attestations: write
 jobs:
   release:
-    uses: radoxv/.github/.github/workflows/v-library-release.yml@a8a45ac9df90b393952265f4d144ab356530e0d4 # v1.0.5
+    uses: radoxv/.github/.github/workflows/v-library-release.yml@4fbeb81f79b3c6e5c6227416cc13dafcedaaaef2 # v1.0.6
 ```
 
 Before attesting provenance or publishing assets, the release workflow runs a
@@ -258,13 +259,13 @@ signature verification.
 
 [`.github/workflows/clean-room-smoke.yml`](.github/workflows/clean-room-smoke.yml)
 runs weekly and on `workflow_dispatch` with `contents: read` to verify the BOM
-online (including tarball byte hashes, SLSA v1 provenance metadata, and latest
+online (including tarball byte hashes, SLSA v1 provenance metadata, required
+`drift-gate-evidence.json` assets via `--require-drift-evidence`, and latest
 release checks), validate BOM graph and coverage invariants with
 `tools/coverage_report.py` and its unit tests, and bootstrap, compile, and
-execute seven clean-room consumer verticals installing all **32/32** BOM
-libraries (with **26/32** directly imported by consumer entry points: `base`,
-`storage`+`query`, `tensor`+`linalg`+`science`, `ai`, `robotics`+`iot`,
-`energy` with forced counter wrap-around under `.single_wrap_modulo`, and
-`quantum` with `quantum.sim` vs `quantum.stabilizer` Clifford equivalence
-verification) under both default GC and `-gc none -cc gcc`, recording both
+execute **9** clean-room consumer verticals installing all **38/38** BOM
+libraries (with **38/38** directly imported by consumer entry points, including
+`base`, `storage`+`query`, `tensor`+`linalg`+`science`, `ai`,
+`robotics`+`iot`, `energy`, `quantum`, `calendar`+`currency`+`otlphttp`+`schemabridge`+`mcpbridge`,
+and `edge_demo`) under both default GC and `-gc none -cc gcc`, recording both
 installed and directly imported modules per scenario.

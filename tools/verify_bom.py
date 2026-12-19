@@ -767,6 +767,7 @@ def verify_entry_online(
     check_attestations: bool,
     check_latest: bool,
     verify_tarballs: bool,
+    require_drift_evidence: bool = False,
 ) -> list[str]:
     errors: list[str] = []
     repo = entry["repo"]
@@ -830,6 +831,11 @@ def verify_entry_online(
 
         drift_asset = assets.get("drift-gate-evidence.json")
         drift_sha: str | None = None
+        if drift_asset is None and require_drift_evidence and entry["slsa_attested"]:
+            errors.append(
+                f"{repo}@{tag}: missing required release asset 'drift-gate-evidence.json' "
+                "(required by --require-drift-evidence for SLSA-attested releases)"
+            )
         if drift_asset is not None:
             drift_raw = client.get_bytes_url(drift_asset.get("browser_download_url"), host)
             drift_sha = hashlib.sha256(drift_raw).hexdigest()
@@ -941,8 +947,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
     )
 
     if not args.online:
-        if args.check_attestations or args.check_latest or args.verify_tarballs:
-            raise BomError("--check-attestations, --check-latest, and --verify-tarballs require --online")
+        if args.check_attestations or args.check_latest or args.verify_tarballs or args.require_drift_evidence:
+            raise BomError(
+                "--check-attestations, --check-latest, --verify-tarballs, "
+                "and --require-drift-evidence require --online"
+            )
         return 0
 
     token = resolve_token(args.token_env)
@@ -967,6 +976,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 check_attestations=args.check_attestations,
                 check_latest=args.check_latest,
                 verify_tarballs=args.verify_tarballs,
+                require_drift_evidence=args.require_drift_evidence,
             )
             for entry in libs
         ]
@@ -983,6 +993,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         extras.append("tarball byte SHA-256")
     if args.check_attestations:
         extras.append("SLSA provenance metadata")
+    if args.require_drift_evidence:
+        extras.append("required drift-gate-evidence.json")
     if args.check_latest:
         extras.append("latest tags")
     extra_str = f" (+ {', '.join(extras)})" if extras else " (metadata and published checksums)"
@@ -1256,6 +1268,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--online", action="store_true", help="Verify tags, releases, published checksums, and manifests against GitHub API.")
     p_verify.add_argument("--verify-tarballs", action="store_true", help="Stream and independently SHA-256-hash every release tarball (requires --online).")
     p_verify.add_argument("--check-attestations", action="store_true", help="Inspect SLSA provenance metadata payloads via GitHub Attestations API (requires --online).")
+    p_verify.add_argument("--require-drift-evidence", action="store_true", help="Fail closed if any SLSA-attested release lacks drift-gate-evidence.json (requires --online).")
     p_verify.add_argument("--check-latest", action="store_true", help="Fail if any repository has a newer stable semver release than the BOM pin (requires --online).")
     p_verify.add_argument("--jobs", type=int, default=8, help="Max concurrent API requests (1..16, default 8).")
     p_verify.add_argument("--token-env", default=None, help="Optional environment variable name holding a GitHub API token.")
