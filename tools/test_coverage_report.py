@@ -178,6 +178,30 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertEqual(report["attestations"]["declared_attested_count"], 38)
         self.assertEqual(report["attestations"]["all_positive_chains_count"], 38)
 
+    def test_readme_smoke_counts_match_live_coverage_report(self) -> None:
+        proc = _run_cli(
+            "--bom",
+            str(BOM_PATH),
+            "--workflow",
+            str(WORKFLOW_PATH),
+            "--policy",
+            str(POLICY_PATH),
+            "--json",
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        report = json.loads(proc.stdout)
+        s = report["smoke_coverage"]
+        readme_txt = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"**{s['scenario_count']}** clean-room consumer verticals", readme_txt)
+        self.assertIn(
+            f"installing all **{s['installed_union_count']}/{s['total_modules']}** BOM",
+            readme_txt,
+        )
+        self.assertIn(
+            f"with **{s['exercised_union_count']}/{s['total_modules']}** directly imported",
+            readme_txt,
+        )
+
 
 class TestNegativeFixtures(unittest.TestCase):
     def setUp(self) -> None:

@@ -44,7 +44,8 @@ class TestPrebuiltVWorkflows(unittest.TestCase):
         for path in WORKFLOW_FILES:
             txt = path.read_text(encoding="utf-8")
             self.assertNotIn("vlang/setup-v", txt, msg=f"Found legacy vlang/setup-v in {path}")
-            self.assertIn("vlang-prebuilt-v1-", txt, msg=f"Missing prebuilt V cache key in {path}")
+            self.assertIn("vlang-prebuilt-archive-v2-", txt, msg=f"Missing verified prebuilt V archive cache key in {path}")
+            self.assertIn("Cached archive SHA-256 mismatch", txt, msg=f"Missing cache-hit SHA-256 verification in {path}")
             self.assertIn("safe_extract_zip", txt, msg=f"Missing safe_extract_zip guard in {path}")
 
     def test_embedded_python_blocks_compile_cleanly(self) -> None:
@@ -85,7 +86,7 @@ class TestPrebuiltVWorkflows(unittest.TestCase):
         install_src = next(b for b in blocks if "def safe_extract_zip" in b)
 
         # Extract safe_extract_zip function cleanly into an isolated namespace.
-        m = re.search(r"(def safe_extract_zip\(.*?\n)(?=\nif not \(cache_hit)", install_src, re.S)
+        m = re.search(r"(def safe_extract_zip\(.*?\n)(?=\ndef resolve_release_asset)", install_src, re.S)
         self.assertIsNotNone(m)
         ns: dict[str, object] = {
             "os": os,
@@ -127,6 +128,140 @@ class TestPrebuiltVWorkflows(unittest.TestCase):
             safe_extract(z_ok, out3)
             self.assertTrue((out3 / "v/v").is_file())
             self.assertEqual(os.stat(out3 / "v/v").st_mode & 0o777, 0o755)
+
+    def test_v_cache_hit_rejects_tampered_archive_against_pin(self) -> None:
+        ci_txt = (REPO_ROOT / ".github/workflows/v-library-ci.yml").read_text(encoding="utf-8")
+        blocks = _extract_python_blocks(ci_txt)
+        install_src = next(b for b in blocks if "def sha256_file" in b and "Cached archive SHA-256 mismatch" in b)
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            cache_dir = tdp / "vlang-prebuilt-cache" / "0.5.3"
+            cache_dir.mkdir(parents=True)
+            (cache_dir / "v_linux.zip").write_bytes(b"tampered archive bytes")
+            gh_path = tdp / "gh_path.txt"
+            env = {
+                **os.environ,
+                "HOME": str(tdp),
+                "V_VERSION": "0.5.3",
+                "V_ASSET": "v_linux.zip",
+                "V_SHA256": "0" * 64,
+                "V_CACHE_HIT": "true",
+                "RUNNER_OS": "Linux",
+                "GITHUB_PATH": str(gh_path),
+            }
+            proc = subprocess.run([sys.executable, "-I", "-c", install_src], cwd=td, env=env, text=True, capture_output=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("Cached archive SHA-256 mismatch", proc.stderr)
+
+    def test_vlint_resolution_is_deterministic_by_default_and_honors_pin_file(self) -> None:
+        ci_txt = (REPO_ROOT / ".github/workflows/v-library-ci.yml").read_text(encoding="utf-8")
+        blocks = _extract_python_blocks(ci_txt)
+        vlint_src = next(b for b in blocks if "DEFAULT_VLINT_BY_SCHEMA" in b)
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            (tdp / "vlint.toml").write_text("version = 2\n", encoding="utf-8")
+            out_file = tdp / "gh_out.txt"
+            env = {
+                **os.environ,
+                "VLINT_VER": "",
+                "VLINT_SHA": "",
+                "GITHUB_OUTPUT": str(out_file),
+            }
+            proc = subprocess.run([sys.executable, "-I", "-c", vlint_src], cwd=td, env=env, text=True, capture_output=True)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            out_txt = out_file.read_text(encoding="utf-8")
+            self.assertIn("version=0.3.6\n", out_txt)
+            self.assertIn("schema=2\n", out_txt)
+            self.assertIn("sha256=b20caeee7d604e8b2d0ba58056602d174bf89aea042ea851c0c7bc1302e8061f\n", out_txt)
+
+            # Repo-local tools/vlint/cli-version overrides default cleanly.
+            pin_dir = tdp / "tools" / "vlint"
+            pin_dir.mkdir(parents=True)
+            (pin_dir / "cli-version").write_text("0.3.5\n", encoding="utf-8")
+            out_file2 = tdp / "gh_out2.txt"
+            env2 = {**env, "GITHUB_OUTPUT": str(out_file2)}
+            proc2 = subprocess.run([sys.executable, "-I", "-c", vlint_src], cwd=td, env=env2, text=True, capture_output=True)
+            self.assertEqual(proc2.returncode, 0, msg=proc2.stderr)
+            out_txt2 = out_file2.read_text(encoding="utf-8")
+            self.assertIn("version=0.3.5\n", out_txt2)
+            self.assertIn("sha256=\n", out_txt2)
+
+            # Mismatched explicit vlint_sha256 against schema default fails closed.
+            (pin_dir / "cli-version").unlink()
+            env3 = {**env, "VLINT_SHA": "f" * 64, "GITHUB_OUTPUT": str(tdp / "gh_out3.txt")}
+            proc3 = subprocess.run([sys.executable, "-I", "-c", vlint_src], cwd=td, env=env3, text=True, capture_output=True)
+            self.assertNotEqual(proc3.returncode, 0)
+            self.assertIn("disagrees", proc3.stderr)
+
+    def test_ci_caches_verified_archives_for_drift_and_vlint_and_exposes_opt_in_restart(self) -> None:
+        ci_txt = (REPO_ROOT / ".github/workflows/v-library-ci.yml").read_text(encoding="utf-8")
+        self.assertIn("drift-ci-archive-linux-x64-v2-", ci_txt)
+        self.assertIn("vlint-ci-archive-linux-x64-v1-", ci_txt)
+        self.assertIn("run_restart_check:", ci_txt)
+        self.assertIn("make restart-check", ci_txt)
+        # vlint must run before sanitizers so lint violations fail fast.
+        self.assertLess(ci_txt.index("Static policy check with verified vlint"), ci_txt.index("Leak checks under -gc none"))
+
+    def test_verify_bom_require_drift_evidence_fails_closed_when_missing(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "tools"))
+        import verify_bom  # noqa: E402
+
+        class FakeClient:
+            def resolve_tag_commit_sha(self, repo: str, tag: str) -> str:
+                return "a" * 40
+
+            def get_json(self, endpoint: str):
+                return (
+                    {
+                        "draft": False,
+                        "assets": [
+                            {"name": "demo-0.1.0.tar.gz", "digest": f"sha256:{'1' * 64}", "browser_download_url": "https://github.com/org/demo/releases/download/v0.1.0/demo-0.1.0.tar.gz"},
+                            {"name": "SHA256SUMS", "browser_download_url": "https://github.com/org/demo/releases/download/v0.1.0/SHA256SUMS"},
+                        ],
+                    },
+                    {},
+                    200,
+                )
+
+            def get_bytes_url(self, url: str, host: str) -> bytes:
+                return f"{'1' * 64}  demo-0.1.0.tar.gz\n".encode("utf-8")
+
+            def get_repo_file_at_ref(self, repo: str, path: str, ref: str) -> str:
+                if path == ".v-version":
+                    return "0.5.3\n"
+                if path == "tools/v-commit":
+                    return "c53fad0\n"
+                if path == "v.mod":
+                    return "Module {\n\tname: 'demo'\n\tversion: '0.1.0'\n\tdependencies: []\n}\n"
+                raise AssertionError(path)
+
+        entry = {
+            "repo": "org/demo",
+            "module": "demo",
+            "tag": "v0.1.0",
+            "commit_sha": "a" * 40,
+            "tarball": "demo-0.1.0.tar.gz",
+            "tarball_sha256": "1" * 64,
+            "v_version": "0.5.3",
+            "v_commit": "c53fad0",
+            "dependencies": [],
+            "slsa_attested": True,
+        }
+        errs = verify_bom.verify_entry_online(
+            FakeClient(),
+            entry,
+            "github.com",
+            "org",
+            predicate_type="https://slsa.dev/provenance/v1",
+            trusted_builder_prefix="https://github.com/org/.github/",
+            check_attestations=False,
+            check_latest=False,
+            verify_tarballs=False,
+            require_drift_evidence=True,
+        )
+        self.assertTrue(any("missing required release asset 'drift-gate-evidence.json'" in e for e in errs), msg=errs)
 
     def test_all_curl_downloads_enforce_timeouts_and_retries(self) -> None:
         required_curl_flags = (

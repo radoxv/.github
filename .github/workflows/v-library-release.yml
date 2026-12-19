@@ -873,13 +873,13 @@ jobs:
               out.write(f"asset={asset}\n")
           PY
 
-      - name: Cache prebuilt V toolchain
+      - name: Cache prebuilt V toolchain archive
         id: v-cache
         if: steps.v-meta.outputs.version != ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/vlang-prebuilt/${{ steps.v-meta.outputs.version }}
-          key: vlang-prebuilt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.v-meta.outputs.version }}
+          path: ~/vlang-prebuilt-cache/${{ steps.v-meta.outputs.version }}
+          key: vlang-prebuilt-archive-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.v-meta.outputs.version }}-${{ inputs.v_sha256 || 'release' }}
 
       - name: Set up SHA-256-verified prebuilt V for consumer smoke test and DRIFT evidence
         if: steps.v-meta.outputs.version != ''
@@ -910,15 +910,26 @@ jobs:
           version = os.environ["V_VERSION"].strip()
           asset_name = os.environ["V_ASSET"].strip()
           pinned_sha = os.environ.get("V_SHA256", "").strip().lower()
-          cache_hit = os.environ.get("V_CACHE_HIT", "") == "true"
           token = os.environ.get("GH_TOKEN", "").strip()
 
           if pinned_sha and not re.fullmatch(r"[0-9a-f]{64}", pinned_sha):
               raise SystemExit(f"Invalid v_sha256 pin: {pinned_sha!r}")
 
+          cache_root = Path.home() / "vlang-prebuilt-cache" / version
+          cached_archive = cache_root / asset_name
           install_root = Path.home() / "vlang-prebuilt" / version
           v_dir = install_root / "v"
           v_bin = v_dir / "v"
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with open(path, "rb") as fh:
+                  while True:
+                      chunk = fh.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      h.update(chunk)
+              return h.hexdigest()
 
           def fetch_release_json(use_token: bool) -> dict:
               url = f"https://api.github.com/repos/vlang/v/releases/tags/{version}"
@@ -976,7 +987,7 @@ jobs:
                           if perm:
                               os.chmod(target, perm)
 
-          if not (cache_hit and v_bin.is_file()):
+          def resolve_release_asset() -> tuple[str, str]:
               rel = fetch_release_json(use_token=True)
               matched = [a for a in rel.get("assets", []) if a.get("name") == asset_name]
               if len(matched) != 1:
@@ -991,10 +1002,22 @@ jobs:
               expected_sha = raw_digest.split(":", 1)[1]
               if pinned_sha and pinned_sha != expected_sha:
                   raise SystemExit(f"v_sha256 pin {pinned_sha} disagrees with release metadata {expected_sha}")
-              with tempfile.TemporaryDirectory(prefix="vlang-prebuilt-") as td:
+              return dl_url, expected_sha
+
+          with tempfile.TemporaryDirectory(prefix="vlang-prebuilt-") as td:
+              stage = Path(td) / "stage"
+              stage.mkdir()
+              if cached_archive.is_file():
+                  expected_sha = pinned_sha if pinned_sha else resolve_release_asset()[1]
+                  actual_sha = sha256_file(cached_archive)
+                  if actual_sha != expected_sha:
+                      raise SystemExit(
+                          f"Cached archive SHA-256 mismatch for {asset_name}: got {actual_sha}, expected {expected_sha}"
+                      )
+                  verified_archive = cached_archive
+              else:
+                  dl_url, expected_sha = resolve_release_asset()
                   archive = Path(td) / asset_name
-                  stage = Path(td) / "stage"
-                  stage.mkdir()
                   last_dl_err = None
                   actual_sha = ""
                   for attempt in range(3):
@@ -1027,14 +1050,18 @@ jobs:
                       raise SystemExit(f"Failed to download {asset_name}: {last_dl_err}")
                   if actual_sha != expected_sha:
                       raise SystemExit(f"SHA-256 mismatch for {asset_name}: got {actual_sha}, expected {expected_sha}")
-                  safe_extract_zip(archive, stage)
-                  staged_v = stage / "v"
-                  if not (staged_v / "v").is_file():
-                      raise SystemExit("Extracted archive missing expected binary v")
-                  if install_root.exists():
-                      shutil.rmtree(install_root)
-                  install_root.mkdir(parents=True, exist_ok=True)
-                  shutil.move(str(staged_v), str(v_dir))
+                  cache_root.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(archive, cached_archive)
+                  verified_archive = cached_archive
+
+              safe_extract_zip(verified_archive, stage)
+              staged_v = stage / "v"
+              if not (staged_v / "v").is_file():
+                  raise SystemExit("Extracted archive missing expected binary v")
+              if install_root.exists():
+                  shutil.rmtree(install_root)
+              install_root.mkdir(parents=True, exist_ok=True)
+              shutil.move(str(staged_v), str(v_dir))
 
           if not v_bin.is_file():
               raise SystemExit(f"Expected V binary not found at {v_bin}")

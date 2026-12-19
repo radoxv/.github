@@ -4,9 +4,9 @@ name: V library CI
   workflow_call:
     inputs:
       vlint_version:
-        description: "vlint release version, or latest (also selected with an empty value) for the caller's policy schema"
+        description: "vlint release version (X.Y.Z), empty for tools/vlint/cli-version or schema-pinned default, or 'latest' for opt-in canary resolution"
         type: string
-        default: 'latest'
+        default: ''
       vlint_sha256:
         description: "Optional lowercase SHA-256 pin for the vlint archive"
         type: string
@@ -18,6 +18,10 @@ name: V library CI
         type: boolean
         default: true
       run_tsan:
+        type: boolean
+        default: false
+      run_restart_check:
+        description: "Run Linux multi-process crash/restart verification matrix via make restart-check"
         type: boolean
         default: false
       run_vlint:
@@ -208,12 +212,12 @@ jobs:
               out.write(f"version={version}\n")
               out.write(f"asset={asset}\n")
           PY
-      - name: Cache prebuilt V toolchain
+      - name: Cache prebuilt V toolchain archive
         id: v-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/vlang-prebuilt/${{ steps.v-meta.outputs.version }}
-          key: vlang-prebuilt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.v-meta.outputs.version }}
+          path: ~/vlang-prebuilt-cache/${{ steps.v-meta.outputs.version }}
+          key: vlang-prebuilt-archive-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.v-meta.outputs.version }}-${{ inputs.v_sha256 || 'release' }}
       - name: Install SHA-256-verified prebuilt V toolchain
         shell: bash
         env:
@@ -242,16 +246,27 @@ jobs:
           version = os.environ["V_VERSION"].strip()
           asset_name = os.environ["V_ASSET"].strip()
           pinned_sha = os.environ.get("V_SHA256", "").strip().lower()
-          cache_hit = os.environ.get("V_CACHE_HIT", "") == "true"
           runner_os = os.environ["RUNNER_OS"]
           token = os.environ.get("GH_TOKEN", "").strip()
 
           if pinned_sha and not re.fullmatch(r"[0-9a-f]{64}", pinned_sha):
               raise SystemExit(f"Invalid v_sha256 pin (expected 64 lowercase hex chars): {pinned_sha!r}")
 
+          cache_root = Path.home() / "vlang-prebuilt-cache" / version
+          cached_archive = cache_root / asset_name
           install_root = Path.home() / "vlang-prebuilt" / version
           v_dir = install_root / "v"
           v_bin = v_dir / ("v.exe" if runner_os == "Windows" else "v")
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with open(path, "rb") as fh:
+                  while True:
+                      chunk = fh.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      h.update(chunk)
+              return h.hexdigest()
 
           def fetch_release_json(use_token: bool) -> dict:
               url = f"https://api.github.com/repos/vlang/v/releases/tags/{version}"
@@ -311,7 +326,7 @@ jobs:
                               if perm:
                                   os.chmod(target, perm)
 
-          if not (cache_hit and v_bin.is_file()):
+          def resolve_release_asset() -> tuple[str, str]:
               rel = fetch_release_json(use_token=True)
               matched = [a for a in rel.get("assets", []) if a.get("name") == asset_name]
               if len(matched) != 1:
@@ -326,11 +341,22 @@ jobs:
               expected_sha = raw_digest.split(":", 1)[1]
               if pinned_sha and pinned_sha != expected_sha:
                   raise SystemExit(f"v_sha256 pin {pinned_sha} disagrees with release metadata {expected_sha}")
+              return dl_url, expected_sha
 
-              with tempfile.TemporaryDirectory(prefix="vlang-prebuilt-") as td:
+          with tempfile.TemporaryDirectory(prefix="vlang-prebuilt-") as td:
+              stage = Path(td) / "stage"
+              stage.mkdir()
+              if cached_archive.is_file():
+                  expected_sha = pinned_sha if pinned_sha else resolve_release_asset()[1]
+                  actual_sha = sha256_file(cached_archive)
+                  if actual_sha != expected_sha:
+                      raise SystemExit(
+                          f"Cached archive SHA-256 mismatch for {asset_name}: got {actual_sha}, expected {expected_sha}"
+                      )
+                  verified_archive = cached_archive
+              else:
+                  dl_url, expected_sha = resolve_release_asset()
                   archive = Path(td) / asset_name
-                  stage = Path(td) / "stage"
-                  stage.mkdir()
                   last_dl_err = None
                   actual_sha = ""
                   for attempt in range(3):
@@ -363,14 +389,18 @@ jobs:
                       raise SystemExit(f"Failed to download {asset_name}: {last_dl_err}")
                   if actual_sha != expected_sha:
                       raise SystemExit(f"SHA-256 mismatch for {asset_name}: got {actual_sha}, expected {expected_sha}")
-                  safe_extract_zip(archive, stage)
-                  staged_v = stage / "v"
-                  if not (staged_v / v_bin.name).is_file():
-                      raise SystemExit(f"Extracted archive missing expected binary {v_bin.name}")
-                  if install_root.exists():
-                      shutil.rmtree(install_root)
-                  install_root.mkdir(parents=True, exist_ok=True)
-                  shutil.move(str(staged_v), str(v_dir))
+                  cache_root.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(archive, cached_archive)
+                  verified_archive = cached_archive
+
+              safe_extract_zip(verified_archive, stage)
+              staged_v = stage / "v"
+              if not (staged_v / v_bin.name).is_file():
+                  raise SystemExit(f"Extracted archive missing expected binary {v_bin.name}")
+              if install_root.exists():
+                  shutil.rmtree(install_root)
+              install_root.mkdir(parents=True, exist_ok=True)
+              shutil.move(str(staged_v), str(v_dir))
 
           if not v_bin.is_file():
               raise SystemExit(f"Expected V binary not found at {v_bin}")
@@ -563,12 +593,12 @@ jobs:
           RUNNER_OS: ${{ runner.os }}
           RUNNER_ARCH: ${{ runner.arch }}
         run: *resolve_v_prebuilt
-      - name: Cache prebuilt V toolchain
+      - name: Cache prebuilt V toolchain archive
         id: v-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/vlang-prebuilt/${{ steps.v-meta.outputs.version }}
-          key: vlang-prebuilt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.v-meta.outputs.version }}
+          path: ~/vlang-prebuilt-cache/${{ steps.v-meta.outputs.version }}
+          key: vlang-prebuilt-archive-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.v-meta.outputs.version }}-${{ inputs.v_sha256 || 'release' }}
       - name: Install SHA-256-verified prebuilt V toolchain
         shell: bash
         env:
@@ -615,46 +645,40 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"version={version}\n")
           PY
-      - name: Cache pinned DRIFT CLI
+      - name: Cache pinned DRIFT CLI archive
         id: drift-cache
         if: steps.drift-version.outputs.version != ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/drift-ci/${{ steps.drift-version.outputs.version }}
-          key: drift-linux-x64-${{ steps.drift-version.outputs.version }}
+          path: ~/.cache/drift-ci-archive/${{ steps.drift-version.outputs.version }}
+          key: drift-ci-archive-linux-x64-v2-${{ steps.drift-version.outputs.version }}
       - name: DRIFT contract check
         if: inputs.run_drift_check && hashFiles('.drift/config.toml') != '' && hashFiles('tools/drift/cli-version') != ''
         shell: bash
         env:
           DRIFT_VER: ${{ steps.drift-version.outputs.version }}
-          DRIFT_CACHE_HIT: ${{ steps.drift-cache.outputs.cache-hit }}
         run: |
-          install_dir="$HOME/.cache/drift-ci/$DRIFT_VER"
+          cache_dir="$HOME/.cache/drift-ci-archive/$DRIFT_VER"
           bundle="drift-${DRIFT_VER}-linux-x64"
-          if [[ "$DRIFT_CACHE_HIT" != true ]]; then
-            download="$PWD/.drift-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-            mkdir -- "$download"
-            trap 'rm -rf -- "$download"' EXIT
-            archive="$bundle.tar.gz"
-            release="https://github.com/rad-ox/drift/releases/download/v${DRIFT_VER}"
-            curl_opts=(--connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 --retry-all-errors)
+          archive="${bundle}.tar.gz"
+          release="https://github.com/rad-ox/drift/releases/download/v${DRIFT_VER}"
+          curl_opts=(--connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 --retry-all-errors)
+          download="$PWD/.drift-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p -- "$cache_dir" "$download/cli"
+          trap 'rm -rf -- "$download"' EXIT
+          curl -fsSL "${curl_opts[@]}" -o "$download/SHA256SUMS" "$release/SHA256SUMS"
+          if [[ ! -f "$cache_dir/$archive" ]]; then
             curl -fsSL "${curl_opts[@]}" -o "$download/$archive" "$release/$archive"
-            curl -fsSL "${curl_opts[@]}" -o "$download/SHA256SUMS" "$release/SHA256SUMS"
             (cd "$download" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
-            mkdir -p -- "$install_dir"
-            tar -xzf "$download/$archive" -C "$install_dir"
+            cp -- "$download/$archive" "$cache_dir/$archive"
+          else
+            cp -- "$cache_dir/$archive" "$download/$archive"
+            (cd "$download" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
           fi
-          "$install_dir/$bundle/bin/drift" check .drift
-      - name: External VMODULES import probe
-        if: inputs.run_ext_probe
-        run: make ext-probe
-      - name: Leak checks under -gc none
-        if: inputs.run_lsan
-        run: make lsan
-      - name: ThreadSanitizer checks
-        if: inputs.run_tsan
-        run: make tsan
-      - name: Static policy check with verified vlint
+          tar -xzf "$download/$archive" -C "$download/cli"
+          "$download/cli/$bundle/bin/drift" check .drift
+      - name: Resolve vlint version and pin
+        id: vlint-meta
         if: inputs.run_vlint
         shell: bash
         env:
@@ -662,19 +686,24 @@ jobs:
           VLINT_SHA: ${{ inputs.vlint_sha256 }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ -n "$VLINT_SHA" && ! "$VLINT_SHA" =~ ^[0-9a-f]{64}$ ]]; then
-            echo 'vlint_sha256 must contain exactly 64 lowercase hexadecimal digits.' >&2
-            exit 1
-          fi
-
-          resolved=$(python3 -I - <<'PY'
+          python3 -I - <<'PY'
           import json
           import os
+          from pathlib import Path
           import re
           import time
           import tomllib
           import urllib.error
           import urllib.request
+
+          DEFAULT_VLINT_BY_SCHEMA = {
+              1: ("0.2.1", "60839bb64980a591a4cccb55dc84ce1a0a1b90ac506e34e27cfa86a92239617b"),
+              2: ("0.3.6", "b20caeee7d604e8b2d0ba58056602d174bf89aea042ea851c0c7bc1302e8061f"),
+          }
+
+          pinned_sha = os.environ.get("VLINT_SHA", "").strip().lower()
+          if pinned_sha and not re.fullmatch(r"[0-9a-f]{64}", pinned_sha):
+              raise SystemExit("vlint_sha256 must contain exactly 64 lowercase hexadecimal digits.")
 
           try:
               with open("vlint.toml", "rb") as policy:
@@ -684,8 +713,26 @@ jobs:
           if type(schema) is not int or schema not in (1, 2):
               raise SystemExit("vlint.toml must declare top-level integer version = 1 or version = 2")
 
-          version = os.environ["VLINT_VER"]
-          if version in ("", "latest"):
+          req_ver = os.environ.get("VLINT_VER", "").strip()
+          default_ver, default_sha = DEFAULT_VLINT_BY_SCHEMA[schema]
+          resolved_sha = pinned_sha
+
+          if req_ver == "":
+              pin_file = Path("tools/vlint/cli-version")
+              if pin_file.is_file():
+                  version = pin_file.read_text(encoding="utf-8").strip()
+                  if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+                      raise SystemExit("tools/vlint/cli-version must contain a version in X.Y.Z format")
+                  if version == default_ver and not resolved_sha:
+                      resolved_sha = default_sha
+                  elif version == default_ver and resolved_sha != default_sha:
+                      raise SystemExit(f"vlint_sha256 {resolved_sha} disagrees with schema-pinned vlint v{version} digest {default_sha}")
+              else:
+                  version = default_ver
+                  if resolved_sha and resolved_sha != default_sha:
+                      raise SystemExit(f"vlint_sha256 {resolved_sha} disagrees with schema-pinned vlint v{version} digest {default_sha}")
+                  resolved_sha = default_sha
+          elif req_ver == "latest":
               def fetch_vlint_releases(use_token: bool) -> object:
                   headers = {"Accept": "application/vnd.github+json"}
                   token = os.environ.get("GH_TOKEN", "").strip()
@@ -739,37 +786,82 @@ jobs:
               if not compatible:
                   raise SystemExit(f"No compatible stable rad-ox/vlint release with both required assets for vlint.toml schema version {schema}")
               _, version = max(compatible)
-          elif not re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", version):
-              raise SystemExit("vlint_version must be latest, empty, or a release version without the v prefix")
+          elif re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", req_ver):
+              version = req_ver
+              if version == default_ver and not resolved_sha:
+                  resolved_sha = default_sha
+              elif version == default_ver and resolved_sha != default_sha:
+                  raise SystemExit(f"vlint_sha256 {resolved_sha} disagrees with schema-pinned vlint v{version} digest {default_sha}")
+          else:
+              raise SystemExit("vlint_version must be empty, latest, or a release version without the v prefix")
 
-          print(version, schema)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as out:
+              out.write(f"version={version}\n")
+              out.write(f"schema={schema}\n")
+              out.write(f"sha256={resolved_sha}\n")
           PY
-          )
-          unset GH_TOKEN
-          read -r VER SCHEMA <<< "$resolved"
+      - name: Cache pinned vlint archive
+        id: vlint-cache
+        if: inputs.run_vlint && steps.vlint-meta.outputs.version != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/vlint-ci-archive/${{ steps.vlint-meta.outputs.version }}
+          key: vlint-ci-archive-linux-x64-v1-${{ steps.vlint-meta.outputs.version }}-${{ steps.vlint-meta.outputs.sha256 || 'sums' }}
+      - name: Static policy check with verified vlint
+        if: inputs.run_vlint
+        shell: bash
+        env:
+          VER: ${{ steps.vlint-meta.outputs.version }}
+          SCHEMA: ${{ steps.vlint-meta.outputs.schema }}
+          VLINT_SHA: ${{ steps.vlint-meta.outputs.sha256 }}
+          VLINT_VER: ${{ inputs.vlint_version }}
+        run: |
           echo "Resolved vlint v${VER} for vlint.toml schema version ${SCHEMA}"
-
+          cache_dir="$HOME/.cache/vlint-ci-archive/$VER"
           tmp="$PWD/.vlint-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          mkdir -- "$tmp"
+          mkdir -p -- "$cache_dir" "$tmp"
           trap 'rm -rf -- "$tmp"' EXIT
           archive="vlint-${VER}-linux-x64.tar.gz"
           release="https://github.com/rad-ox/vlint/releases/download/v${VER}"
           curl_opts=(--connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 --retry-all-errors)
-          curl -fsSL "${curl_opts[@]}" -o "$tmp/$archive" "$release/$archive"
+          cache_hit=false
+          if [[ -f "$cache_dir/$archive" ]]; then
+            cp -- "$cache_dir/$archive" "$tmp/$archive"
+            cache_hit=true
+          else
+            curl -fsSL "${curl_opts[@]}" -o "$tmp/$archive" "$release/$archive"
+          fi
           if [[ -n "$VLINT_SHA" ]]; then
             printf '%s  %s\n' "$VLINT_SHA" "$tmp/$archive" | sha256sum --strict -c -
           fi
-          if sums_status=$(curl -fsSL "${curl_opts[@]}" -w '%{http_code}' -o "$tmp/SHA256SUMS" "$release/SHA256SUMS"); then
-            # Match the exact filename after the 64 hex digits and two separator characters.
-            (cd "$tmp" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
-          elif [[ "$sums_status" == 404 && -n "$VLINT_SHA" && -n "$VLINT_VER" && "$VLINT_VER" != latest ]]; then
-            echo 'Release has no SHA256SUMS asset; using the verified explicit vlint_sha256 pin.'
-          else
-            echo "Could not download SHA256SUMS for vlint v${VER} (HTTP ${sums_status})." >&2
-            exit 1
+          if [[ "$cache_hit" != true || -z "$VLINT_SHA" ]]; then
+            if sums_status=$(curl -fsSL "${curl_opts[@]}" -w '%{http_code}' -o "$tmp/SHA256SUMS" "$release/SHA256SUMS"); then
+              # Match the exact filename after the 64 hex digits and two separator characters.
+              (cd "$tmp" && awk -v archive="$archive" 'substr($0, 67) == archive' SHA256SUMS | sha256sum --strict -c -)
+            elif [[ "$sums_status" == 404 && -n "$VLINT_SHA" && -n "$VLINT_VER" && "$VLINT_VER" != latest ]]; then
+              echo 'Release has no SHA256SUMS asset; using the verified explicit vlint_sha256 pin.'
+            else
+              echo "Could not download SHA256SUMS for vlint v${VER} (HTTP ${sums_status})." >&2
+              exit 1
+            fi
+          fi
+          if [[ "$cache_hit" != true ]]; then
+            cp -- "$tmp/$archive" "$cache_dir/$archive"
           fi
           tar -xzf "$tmp/$archive" -C "$tmp"
           VLINT="$tmp/vlint-${VER}-linux-x64/bin/vlint" make lint
+      - name: External VMODULES import probe
+        if: inputs.run_ext_probe
+        run: make ext-probe
+      - name: Leak checks under -gc none
+        if: inputs.run_lsan
+        run: make lsan
+      - name: ThreadSanitizer checks
+        if: inputs.run_tsan
+        run: make tsan
+      - name: Multi-process crash/restart verification matrix
+        if: inputs.run_restart_check
+        run: make restart-check
       - name: Verify vendored DRIFT bridge provenance
         if: inputs.run_bridge_provenance
         run: make bridge-provenance
