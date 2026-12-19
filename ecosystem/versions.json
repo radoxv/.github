@@ -210,12 +210,12 @@
     {
       "repo": "radoxv/edge_demo",
       "module": "edge_demo",
-      "tag": "v0.1.2",
-      "commit_sha": "64b22f567ab5b55fd39721508aabc1c3dd74f236",
+      "tag": "v0.2.0",
+      "commit_sha": "5271f698eea518e7befeb74680f1af91832357e5",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "edge_demo-0.1.2.tar.gz",
-      "tarball_sha256": "dd07a07866e913c684bec16cb6d9ace16d905b1c220b664e83183114fb84647e",
+      "tarball": "edge_demo-0.2.0.tar.gz",
+      "tarball_sha256": "70f5e3978081a9657ece0a712338c289a41b084448b4cfde7bbc31bc05804c2a",
       "dependencies": [
         "base",
         "bench",
@@ -733,12 +733,12 @@
     {
       "repo": "radoxv/tasks",
       "module": "tasks",
-      "tag": "v0.3.1",
-      "commit_sha": "84d9c24ae3a657586dcd262603246b3d0b1d3f5e",
+      "tag": "v0.3.2",
+      "commit_sha": "a511636a4e652e80caa1210cfec6f360a47ce883",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "tasks-0.3.1.tar.gz",
-      "tarball_sha256": "7fd4cd7a0322b33b5cb280ae146474db5cf9cf2ea85e15a9edfc2dbfdf17165e",
+      "tarball": "tasks-0.3.2.tar.gz",
+      "tarball_sha256": "042d2eef65f8ef4eb109c6f7ad6742f0877a387692b3ed531f9f3b8aa244f829",
       "dependencies": [
         "base",
         "collections",
