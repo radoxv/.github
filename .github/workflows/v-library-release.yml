@@ -1858,6 +1858,9 @@ jobs:
 
               assert_clean_tagged_checkout("post-drift-gate")
 
+              v_deps_list = sorted(
+                  d.strip() for d in os.environ.get("V_DEPS", "").split(",") if d.strip()
+              )
               evidence = {
                   "schema_version": 1,
                   "repo": repo,
@@ -1869,6 +1872,7 @@ jobs:
                   "drift_cli_reported": reported_drift,
                   "gate_mode": gate_mode,
                   "mutation_proofs_included": has_mutants,
+                  "v_deps": v_deps_list,
                   "v_test_flags": v_test_flags,
                   "gate_passed": True,
                   "bridge_provenance_sha256": bridge_prov_sha,

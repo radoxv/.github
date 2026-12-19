@@ -203,6 +203,8 @@ class TestPrebuiltVWorkflows(unittest.TestCase):
         self.assertIn("make restart-check", ci_txt)
         # vlint must run before sanitizers so lint violations fail fast.
         self.assertLess(ci_txt.index("Static policy check with verified vlint"), ci_txt.index("Leak checks under -gc none"))
+        rel_txt = (REPO_ROOT / ".github/workflows/v-library-release.yml").read_text(encoding="utf-8")
+        self.assertIn('"v_deps": v_deps_list', rel_txt)
 
     def test_verify_bom_require_drift_evidence_fails_closed_when_missing(self) -> None:
         sys.path.insert(0, str(REPO_ROOT / "tools"))
