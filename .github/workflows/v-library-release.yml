@@ -1665,20 +1665,26 @@ jobs:
               cwd=repo_dir, env=run_env, check=True,
           )
 
-          # 7. Probe Enterprise mutants capability explicitly (fail closed on unexpected probe error).
-          mutants_probe = subprocess.run(
-              [str(drift_bin), "mutants", "--help"],
+          # 7. Probe Enterprise mutants capability explicitly via `drift version --json`
+          # (`drift mutants --help` exits 0 even on Free OSS builds; fail closed on invalid JSON/schema).
+          ver_probe = subprocess.run(
+              [str(drift_bin), "version", "--json"],
               cwd=repo_dir, env=run_env, text=True, capture_output=True,
           )
-          probe_out = (mutants_probe.stdout + "\n" + mutants_probe.stderr).strip()
-          if mutants_probe.returncode == 0:
-              has_mutants = True
-          elif "requires DRIFT Enterprise" in probe_out:
-              has_mutants = False
-          else:
+          if ver_probe.returncode != 0:
+              probe_out = (ver_probe.stdout + "\n" + ver_probe.stderr).strip()
               raise SystemExit(
-                  f"Unexpected error probing DRIFT mutants capability (exit {mutants_probe.returncode}): {probe_out}"
+                  f"Unexpected error probing DRIFT capabilities via `drift version --json` "
+                  f"(exit {ver_probe.returncode}): {probe_out}"
               )
+          try:
+              ver_doc = json.loads(ver_probe.stdout)
+          except json.JSONDecodeError as exc:
+              raise SystemExit(f"Invalid JSON from `drift version --json`: {exc}") from exc
+          caps = ver_doc.get("capabilities")
+          if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
+              raise SystemExit(f"Malformed `capabilities` in `drift version --json`: {caps!r}")
+          has_mutants = "mutation_attest" in caps
 
           build_dir = repo_dir / ".build"
           try:
