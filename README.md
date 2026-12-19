@@ -74,6 +74,21 @@ directory V imports. CI installs them into
 Makefile overrides the module search path, make sure it still searches
 `~/.vmodules`. Omit `v_deps` to skip installation.
 
+For opt-in line coverage, generate a report with `v cover --json report.json`
+and pass the instrumented inputs to `v cover`. Then run
+[`tools/check_v_coverage.py`](tools/check_v_coverage.py), for example:
+
+```sh
+v cover --json report.json .build/cover
+python3 tools/check_v_coverage.py report.json --fail-under 80 \
+  --expect "$(realpath src/first.v)" --expect "$(realpath src/second.v)"
+```
+
+Use exactly the paths emitted in the report; V 0.5.3 emits absolute paths. The threshold applies to each
+expected file, using unrounded counts. Missing files count as 0%; a reported
+file with zero points, or a selection with no measured points, fails even at a
+zero threshold.
+
 ## Reusable V library release
 
 Call [`v-library-release.yml`](.github/workflows/v-library-release.yml) on

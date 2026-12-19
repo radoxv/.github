@@ -1,0 +1,8 @@
+{
+  "files": [
+    {"file": "src/z.v", "points": 3, "covered": 2, "percent": 66.66666666666667, "functions": [], "function_points": 0, "function_covered": 0},
+    {"file": "/workspace/src/a.v", "points": 2, "covered": 2, "percent": 100, "functions": [], "function_points": 0, "function_covered": 0},
+    {"file": "src/no_points.v", "points": 0, "covered": 0, "percent": 0, "functions": [], "function_points": 0, "function_covered": 0}
+  ],
+  "totals": {"file": "", "points": 5, "covered": 4, "percent": 80, "functions": [], "function_points": 0, "function_covered": 0}
+}
