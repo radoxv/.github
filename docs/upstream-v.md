@@ -2,6 +2,24 @@
 
 Use this workflow for V compiler and `vlib` bugs found in `radoxv/*` or while developing `vlint`.
 
+## Check `SECURITY.md` before filing (fail-closed gate)
+
+**Before** drafting or opening any public issue, discussion, or PR on `vlang/v` (or any upstream repository):
+
+1. Read the target repository's `SECURITY.md` and check whether GitHub Private Vulnerability Reporting is enabled:
+
+   ```sh
+   gh api repos/vlang/v/contents/SECURITY.md --jq '.content' | base64 -d
+   gh api repos/vlang/v/private-vulnerability-reporting
+   ```
+
+2. Classify the finding **fail-closed**. Never open a public issue or public PR prior to maintainer coordination if the defect falls into (or plausibly touches) any security-relevant class:
+   - **Unbounded resource exhaustion / DoS on untrusted input** (e.g., XML/DTD entity expansion, unbounded buffering, missing nesting/allocation caps).
+   - **Cryptographic or AEAD defects** (e.g., unauthenticated plaintext left in caller buffers on tag mismatch, missing secret zeroization on crypto state, key/nonce misuse, verification or constant-time flaws).
+   - **Memory safety or C FFI boundary defects** (e.g., out-of-bounds read/write, `-1` NUL-scan on non-NUL-terminated views, use-after-free, double-free).
+   - **Fail-open security bypasses** (e.g., parser, regex, or validator silently returning negative/allow instead of failing closed on resource/stack exhaustion).
+3. If any class above applies — or when in doubt — report **exclusively** through GitHub Private Vulnerability Reporting (`https://github.com/vlang/v/security/advisories/new` or `POST /repos/vlang/v/security-advisories/reports`) or the private channel specified in `SECURITY.md`. Proceed to public filing below **only** for confirmed non-security defects or feature requests.
+
 ## Search before filing
 
 Always search both open and closed issues **and** PRs in [`vlang/v`](https://github.com/vlang/v).
@@ -107,7 +125,8 @@ and sanitizer details.
 ## Git and GitHub hygiene
 
 - Get maintainer authorization before posting externally, including issues, comments,
-  and PRs. Use private reporting for suspected vulnerabilities.
+  and PRs. Never bypass the [`SECURITY.md` gate](#check-securitymd-before-filing-fail-closed-gate):
+  any suspected security defect must go through Private Vulnerability Reporting first.
 - Check `gh auth status` and your Git author/committer identity before posting or
   pushing; avoid unrelated personal accounts or unintended trailers.
 - Set `V_C_ERROR_BUG_REPORT_DISABLED=1` before invoking V so failing C builds do
