@@ -42,7 +42,7 @@ The static policy check reads the top-level `version` in the caller's
 `vlint.toml` and runs before sanitizer jobs so lint failures fail fast. By
 default (`vlint_version: ''`), CI uses `tools/vlint/cli-version` if present or
 the deterministic schema-pinned `rad-ox/vlint` release and SHA-256 digest
-(schema 1: `0.2.1`, schema 2: `0.3.7`), caching the archive and re-verifying
+(schema 1: `0.2.1`, schema 2: `0.3.8`), caching the archive and re-verifying
 its SHA-256 on both cache hits and misses. Pass `vlint_version: 'latest'` only
 for explicit canary resolution, or an explicit `X.Y.Z` (with optional
 `vlint_sha256`).
