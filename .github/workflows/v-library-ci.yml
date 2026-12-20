@@ -698,7 +698,7 @@ jobs:
 
           DEFAULT_VLINT_BY_SCHEMA = {
               1: ("0.2.1", "60839bb64980a591a4cccb55dc84ce1a0a1b90ac506e34e27cfa86a92239617b"),
-              2: ("0.3.6", "b20caeee7d604e8b2d0ba58056602d174bf89aea042ea851c0c7bc1302e8061f"),
+              2: ("0.3.7", "0c65965ab9636ca9d8be251607cb4c67aeca72aa60eec53870315248243ad00e"),
           }
 
           pinned_sha = os.environ.get("VLINT_SHA", "").strip().lower()
