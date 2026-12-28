@@ -2,11 +2,11 @@
 
 Resource-bounded libraries for **V**, built around explicit limits,
 clear ownership, and an acyclic dependency graph. Every library targets
-both default GC and `-gc none` on a pinned **V 0.5.3** baseline (`v0.1.x`–`v0.4.x` releases).
+both default GC and `-gc none` on a pinned **V 0.5.3** baseline (`v0.1.x`–`v0.5.x` releases).
 
 ![V 0.5.3](https://img.shields.io/badge/V-0.5.3-5D87BF?style=flat-square)
 ![Memory](https://img.shields.io/badge/memory-GC%20%2B%20--gc%20none-2E7D32?style=flat-square)
-![Libraries](https://img.shields.io/badge/libraries-38%20published-1565C0?style=flat-square)
+![Libraries](https://img.shields.io/badge/libraries-39%20published-1565C0?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-455A64?style=flat-square)
 [![Sponsor](https://img.shields.io/badge/sponsor-rad--ox-EA4AAA?style=flat-square&logo=githubsponsors)](https://github.com/sponsors/rad-ox)
 
@@ -33,7 +33,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 
 | Domain Group | Libraries | Focus |
 | :--- | :--- | :--- |
-| **Foundations** | [`base`](https://github.com/radoxv/base) · [`memory`](https://github.com/radoxv/memory) · [`calendar`](https://github.com/radoxv/calendar) · [`currency`](https://github.com/radoxv/currency) | Errors, context, clocks, budgets, buffers, arenas, pools, civil dates/timezones, exact money/FX |
+| **Foundations** | [`base`](https://github.com/radoxv/base) · [`memory`](https://github.com/radoxv/memory) · [`calendar`](https://github.com/radoxv/calendar) · [`currency`](https://github.com/radoxv/currency) · [`regexp`](https://github.com/radoxv/regexp) | Errors, context, clocks, budgets, buffers, arenas, pools, civil dates/timezones, exact money/FX, bounded RE2-subset regex |
 | **Quality & Structures** | [`check`](https://github.com/radoxv/check) · [`collections`](https://github.com/radoxv/collections) | Property testing, fuzzing, bounded containers and indexes |
 | **Data, Concurrency & Streaming** | [`codec`](https://github.com/radoxv/codec) · [`schemabridge`](https://github.com/radoxv/schemabridge) · [`tasks`](https://github.com/radoxv/tasks) · [`storage`](https://github.com/radoxv/storage) · [`flow`](https://github.com/radoxv/flow) · [`query`](https://github.com/radoxv/query) | Schemas, JSON/OpenAPI/Protobuf bridges, actors/workers, KV/WAL/MVCC storage, streaming, queries |
 | **Kernels & Benchmarks** | [`kernels`](https://github.com/radoxv/kernels) · [`bench`](https://github.com/radoxv/bench) | Numeric/bit/SIMD kernels, statistical benchmarking |
@@ -48,7 +48,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 ## Library Catalog
 
 <details open>
-<summary><strong>Foundations</strong> — 4 published</summary>
+<summary><strong>Foundations</strong> — 5 published</summary>
 
 | Repository | Scope |
 | :--- | :--- |
@@ -56,6 +56,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 | [`radoxv/memory`](https://github.com/radoxv/memory) | Owned buffers, views, aligned allocations, bounded arenas, object and buffer pools, data-oriented layouts, memory-mapped files, and virtual memory adapters. |
 | [`radoxv/calendar`](https://github.com/radoxv/calendar) | Civil dates, wall times, IANA/TZif timezone transitions, horizon-bounded cron scheduling, and RFC 5545 monthly recurrence rules (`calendar.rrule`) with explicit ambiguity policies. |
 | [`radoxv/currency`](https://github.com/radoxv/currency) | Exact decimal monetary amounts, ISO-4217 currencies, explicit rounding policies, deterministic FX quotes, and multi-currency ledgers. |
+| [`radoxv/regexp`](https://github.com/radoxv/regexp) | Bounded leftmost-first pure-V RE2-subset regular expression engine with strict UTF-8 or raw-byte input, ASCII case folding, named captures, and reusable workspaces. |
 
 </details>
 
@@ -172,7 +173,7 @@ enforces its own downward-only acyclic imports via `v.mod` and
 
 - **Acyclic imports:** each repository verifies its allowed dependency boundary (`check_imports.py`) and builds as an external `VMODULES` consumer (`ext-probe`).
 - **Checked boundaries & explicit cleanup:** configuration structs reject `.unset` policies and invalid bounds on checked entry points; owning types release resources idempotently via `destroy()` or `close()`.
-- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (all 38 core libraries plus optional `ortcpu` — 100% in CI).
+- **CI & sanitizers:** native tests run on Linux and Windows (including MinGW GCC FFI checks when `#flag windows` is present). Linux CI also runs `-gc none` under ASan/LSan/UBSan (`0 leaks`), plus ThreadSanitizer (`0 races`) on concurrent repositories (all 39 core libraries plus optional `ortcpu` — 100% in CI).
 
 <details>
 <summary><strong>Shared workflows &amp; assurance tooling</strong></summary>

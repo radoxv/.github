@@ -331,12 +331,12 @@
     {
       "repo": "radoxv/inspect",
       "module": "inspect",
-      "tag": "v0.4.0",
-      "commit_sha": "40bc3d9d9b818ebf6997c86a98785e4d0ffd3535",
+      "tag": "v0.5.0",
+      "commit_sha": "23cd5bc85999688015c7c49036915b9b9639de65",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "inspect-0.4.0.tar.gz",
-      "tarball_sha256": "293d1fa03b7b64ff89b8b999d1e0c4a8a87623107c8684a3cb4487e17c97d6a6",
+      "tarball": "inspect-0.5.0.tar.gz",
+      "tarball_sha256": "e47ffca46ef9beb044dcecad6a0cba5aa7105af308d370050aa292bffd96345f",
       "dependencies": [
         "base",
         "bench",
@@ -534,6 +534,22 @@
       "provenance": "slsa-github-actions"
     },
     {
+      "repo": "radoxv/regexp",
+      "module": "regexp",
+      "tag": "v0.1.0",
+      "commit_sha": "0282daf7c4ff6616dd63ba58723b925474a8270a",
+      "v_version": "0.5.3",
+      "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
+      "tarball": "regexp-0.1.0.tar.gz",
+      "tarball_sha256": "cb3e73a54a455a84aeb382865ab3f2940da446555a207970659d64920b313f43",
+      "dependencies": [
+        "base",
+        "memory"
+      ],
+      "slsa_attested": true,
+      "provenance": "slsa-github-actions"
+    },
+    {
       "repo": "radoxv/robotics",
       "module": "robotics",
       "tag": "v0.4.1",
@@ -625,12 +641,12 @@
     {
       "repo": "radoxv/security",
       "module": "security",
-      "tag": "v0.2.2",
-      "commit_sha": "e28e312b595a3138515eb77fb6f2d1c467a9b33d",
+      "tag": "v0.3.0",
+      "commit_sha": "16fafe5cad6c4299b0244abf54601e82d040baa6",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "security-0.2.2.tar.gz",
-      "tarball_sha256": "65a4a53b7ce809839dffbcba83a74f8ba86b8eb44597dbec2e4469f00d663988",
+      "tarball": "security-0.3.0.tar.gz",
+      "tarball_sha256": "7ae0853196a62c9e3b78ea8880ab83d523e81aace0e4e02f436d2bfda3977fda",
       "dependencies": [
         "base",
         "codec",
@@ -733,12 +749,12 @@
     {
       "repo": "radoxv/tasks",
       "module": "tasks",
-      "tag": "v0.3.2",
-      "commit_sha": "a511636a4e652e80caa1210cfec6f360a47ce883",
+      "tag": "v0.4.0",
+      "commit_sha": "942c2c84d1c7d5ec9cd608336ae77348be8d9494",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "tasks-0.3.2.tar.gz",
-      "tarball_sha256": "042d2eef65f8ef4eb109c6f7ad6742f0877a387692b3ed531f9f3b8aa244f829",
+      "tarball": "tasks-0.4.0.tar.gz",
+      "tarball_sha256": "39cbeb9a4d5da5a283b8f36c0106417a70d7d5c25ef5d21f1979fcbefc886f59",
       "dependencies": [
         "base",
         "collections",
@@ -767,12 +783,12 @@
     {
       "repo": "radoxv/wire",
       "module": "wire",
-      "tag": "v0.3.1",
-      "commit_sha": "31ea46f0fad8c6e8b2dd2946118b4882ced71181",
+      "tag": "v0.3.2",
+      "commit_sha": "6f392594dc388cd0e74a756e2082d7a55dbbfe00",
       "v_version": "0.5.3",
       "v_commit": "c53fad065b549fcb50406f59aeea1b1c320541af",
-      "tarball": "wire-0.3.1.tar.gz",
-      "tarball_sha256": "f46ed3c6187ab8374768b9b18568afd0bd18c9fcebb94d9d7839feb1f9dadfe9",
+      "tarball": "wire-0.3.2.tar.gz",
+      "tarball_sha256": "222aabf39bbfc9b55874c031a9c6a5394c4647db4c9818433c129b9373bdb270",
       "dependencies": [
         "base",
         "codec",

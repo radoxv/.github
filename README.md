@@ -172,11 +172,11 @@ machine-readable Bill of Materials for released `radoxv` V libraries:
 
 ### Provenance transparency
 
-All 38 library releases currently pinned in `ecosystem/versions.json` are
+All 39 library releases currently pinned in `ecosystem/versions.json` are
 published through the shared `v-library-release.yml` workflow with GitHub
 Actions SLSA v1 build provenance attestations (`slsa-github-actions`), so
 `ecosystem/coverage-policy.json` carries zero historical unattested exceptions
-and all 38 transitive dependency chains are attestation-positive.
+and all 39 transitive dependency chains are attestation-positive.
 
 Every release tarball SHA-256 digest is pinned in `ecosystem/versions.json` and
 verifiable against reproducible builds from `tools/package.sh`.
@@ -278,9 +278,9 @@ online (including tarball byte hashes, SLSA v1 provenance metadata, required
 `drift-gate-evidence.json` assets via `--require-drift-evidence`, and latest
 release checks), validate BOM graph and coverage invariants with
 `tools/coverage_report.py` and its unit tests, and bootstrap, compile, and
-execute **9** clean-room consumer verticals installing all **38/38** BOM
-libraries (with **38/38** directly imported by consumer entry points, including
+execute **9** clean-room consumer verticals installing all **39/39** BOM
+libraries (with **39/39** directly imported by consumer entry points, including
 `base`, `storage`+`query`, `tensor`+`linalg`+`science`, `ai`,
-`robotics`+`iot`, `energy`, `quantum`, `calendar`+`currency`+`otlphttp`+`schemabridge`+`mcpbridge`,
+`robotics`+`iot`, `energy`, `quantum`, `calendar`+`currency`+`regexp`+`otlphttp`+`schemabridge`+`mcpbridge`,
 and `edge_demo`) under both default GC and `-gc none -cc gcc`, recording both
 installed and directly imported modules per scenario.

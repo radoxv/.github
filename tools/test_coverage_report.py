@@ -116,13 +116,13 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["errors"], [])
 
-        # Exact snapshot oracle: 38 / 237 / 337 / 38 / 38 (all SLSA-attested)
+        # Exact snapshot oracle: 39 / 239 / 339 / 39 / 39 (all SLSA-attested)
         g = report["graph"]
         self.assertTrue(g["acyclic"])
         self.assertTrue(g["complete"])
-        self.assertEqual(g["nodes_count"], 38)
-        self.assertEqual(g["direct_edges_count"], 237)
-        self.assertEqual(g["transitive_pairs_count"], 337)
+        self.assertEqual(g["nodes_count"], 39)
+        self.assertEqual(g["direct_edges_count"], 239)
+        self.assertEqual(g["transitive_pairs_count"], 339)
         self.assertEqual(g["missing_dependencies"], [])
         self.assertIsNone(g["shortest_cycle"])
 
@@ -130,24 +130,24 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertEqual(a["source"], "bom_metadata_flags")
         self.assertEqual(a["signature_check"], "not_run")
         self.assertEqual(a["mode"], "informative")
-        self.assertEqual(a["declared_attested_count"], 38)
+        self.assertEqual(a["declared_attested_count"], 39)
         self.assertEqual(a["declared_unattested_count"], 0)
         self.assertEqual(a["declared_unattested_modules"], [])
-        self.assertEqual(a["all_positive_chains_count"], 38)
-        self.assertEqual(len(a["all_positive_chains"]), 38)
+        self.assertEqual(a["all_positive_chains_count"], 39)
+        self.assertEqual(len(a["all_positive_chains"]), 39)
         self.assertEqual(a["accepted_historical_exceptions"], [])
         self.assertEqual(a["unexpected_unattested"], [])
         self.assertEqual(a["stale_policy_exceptions"], [])
 
-        # Clean-room smoke union: 38/38 installed and 38/38 directly exercised across 9 scenarios.
+        # Clean-room smoke union: 39/39 installed and 39/39 directly exercised across 9 scenarios.
         s = report["smoke_coverage"]
         self.assertEqual(s["scenario_count"], 9)
-        self.assertEqual(s["total_modules"], 38)
-        self.assertEqual(s["installed_union_count"], 38)
+        self.assertEqual(s["total_modules"], 39)
+        self.assertEqual(s["installed_union_count"], 39)
         self.assertEqual(s["missing_installed"], [])
-        for mod in ("ai", "app", "compute", "memory", "search", "state", "energy", "quantum", "calendar", "currency", "otlphttp", "schemabridge", "mcpbridge", "edge_demo"):
+        for mod in ("ai", "app", "compute", "memory", "regexp", "search", "state", "energy", "quantum", "calendar", "currency", "otlphttp", "schemabridge", "mcpbridge", "edge_demo"):
             self.assertIn(mod, s["exercised_union"])
-        self.assertEqual(s["exercised_union_count"], 38)
+        self.assertEqual(s["exercised_union_count"], 39)
         self.assertEqual(s["missing_exercised"], [])
         for sc in s["scenarios"]:
             self.assertTrue(set(sc["exercised_modules"]).issubset(set(sc["installed_modules"])))
@@ -156,7 +156,7 @@ class TestLiveSnapshot(unittest.TestCase):
         proc = _run_cli("--bom", str(BOM_PATH), "--workflow", str(WORKFLOW_PATH))
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertIn("signature_check=not_run", proc.stdout)
-        self.assertIn("installed union:  38/38", proc.stdout)
+        self.assertIn("installed union:  39/39", proc.stdout)
 
     def test_live_snapshot_strict_attestations_passes(self) -> None:
         proc = _run_cli(
@@ -175,8 +175,8 @@ class TestLiveSnapshot(unittest.TestCase):
         self.assertEqual(report["errors"], [])
         self.assertEqual(report["attestations"]["mode"], "strict")
         self.assertEqual(report["attestations"]["signature_check"], "not_run")
-        self.assertEqual(report["attestations"]["declared_attested_count"], 38)
-        self.assertEqual(report["attestations"]["all_positive_chains_count"], 38)
+        self.assertEqual(report["attestations"]["declared_attested_count"], 39)
+        self.assertEqual(report["attestations"]["all_positive_chains_count"], 39)
 
     def test_readme_smoke_counts_match_live_coverage_report(self) -> None:
         proc = _run_cli(
