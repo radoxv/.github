@@ -172,9 +172,9 @@ class TestPrebuiltVWorkflows(unittest.TestCase):
             proc = subprocess.run([sys.executable, "-I", "-c", vlint_src], cwd=td, env=env, text=True, capture_output=True)
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
             out_txt = out_file.read_text(encoding="utf-8")
-            self.assertIn("version=0.5.3\n", out_txt)
+            self.assertIn("version=0.5.4\n", out_txt)
             self.assertIn("schema=2\n", out_txt)
-            self.assertIn("sha256=e8b744348812e5a72df360b5521aaaf7707f42db1d32f90b4156d97ebf207e64\n", out_txt)
+            self.assertIn("sha256=78d797ff0ac95bdd92301c141ac3b0fab6da3102a29d961db6ed0036ccf9bd96\n", out_txt)
 
             # Repo-local tools/vlint/cli-version overrides default cleanly.
             pin_dir = tdp / "tools" / "vlint"
