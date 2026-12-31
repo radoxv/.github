@@ -201,6 +201,8 @@ class TestPrebuiltVWorkflows(unittest.TestCase):
         self.assertIn("vlint-ci-archive-linux-x64-v1-", ci_txt)
         self.assertIn("run_restart_check:", ci_txt)
         self.assertIn("make restart-check", ci_txt)
+        self.assertIn("run_coverage_check:", ci_txt)
+        self.assertIn("make coverage", ci_txt)
         # vlint must run before sanitizers so lint violations fail fast.
         self.assertLess(ci_txt.index("Static policy check with verified vlint"), ci_txt.index("Leak checks under -gc none"))
         rel_txt = (REPO_ROOT / ".github/workflows/v-library-release.yml").read_text(encoding="utf-8")

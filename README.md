@@ -34,9 +34,10 @@ canonical [`tools/check_docs.py`](tools/check_docs.py) lives in this repository.
 Documentation-only and `tools/check_docs.py`-only pull requests skip native
 and Linux quality jobs; pushes to `main` and `workflow_dispatch` always run the
 full suite so commits on `main` carry complete native and sanitizer evidence.
-`ci-gate` reports the combined result. ThreadSanitizer (`run_tsan: true`) and
+`ci-gate` reports the combined result. ThreadSanitizer (`run_tsan: true`),
 multi-process restart checks (`run_restart_check: true`, invoking
-`make restart-check` on Linux) are opt-in.
+`make restart-check` on Linux), and fail-closed line coverage checks
+(`run_coverage_check: true`, invoking `make coverage` on Linux) are opt-in.
 
 The static policy check reads the top-level `version` in the caller's
 `vlint.toml` and runs before sanitizer jobs so lint failures fail fast. By

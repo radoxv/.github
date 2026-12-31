@@ -24,6 +24,10 @@ name: V library CI
         description: "Run Linux multi-process crash/restart verification matrix via make restart-check"
         type: boolean
         default: false
+      run_coverage_check:
+        description: "Run Linux fail-closed V line coverage gate via make coverage"
+        type: boolean
+        default: false
       run_vlint:
         type: boolean
         default: true
@@ -862,6 +866,9 @@ jobs:
       - name: Multi-process crash/restart verification matrix
         if: inputs.run_restart_check
         run: make restart-check
+      - name: Fail-closed V line coverage gate
+        if: inputs.run_coverage_check
+        run: make coverage
       - name: Verify vendored DRIFT bridge provenance
         if: inputs.run_bridge_provenance
         run: make bridge-provenance
